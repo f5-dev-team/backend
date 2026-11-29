@@ -60,6 +60,8 @@ public class SecurityConfig {
 						.requestMatchers(HttpMethod.GET, "/api/v1/users/email-availability").permitAll()
 						.requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**",
 								"/v3/api-docs.yaml").permitAll()
+						.requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+						.requestMatchers("/actuator/**").denyAll()
 						.requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
 						.requestMatchers("/api/v1/**").hasRole("USER")
 						.anyRequest().permitAll())

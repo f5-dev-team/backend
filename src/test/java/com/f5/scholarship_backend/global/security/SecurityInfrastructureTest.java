@@ -105,6 +105,36 @@ class SecurityInfrastructureTest {
 	}
 
 	@Test
+	void allowsPublicActuatorHealthCheck() throws Exception {
+		mockMvc.perform(get("/actuator/health"))
+				.andExpect(status().isOk());
+	}
+
+	@Test
+	void deniesNonHealthActuatorEndpointsWithProblemDetails() throws Exception {
+		String adminToken = tokenProvider.createAccessToken("201", UserRole.ADMIN);
+		for (String path : new String[]{"/actuator/env", "/actuator/beans", "/actuator/info"}) {
+			assertUnauthorized(mockMvc.perform(get(path)));
+
+			var authenticatedResponse = mockMvc.perform(get(path)
+							.header("Authorization", "Bearer " + adminToken))
+					.andExpect(status().isForbidden())
+					.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+					.andExpect(header().string("Cache-Control", "no-store"))
+					.andExpect(header().string("X-Request-Id", startsWith("req-")))
+					.andExpect(jsonPath("$.type").value("about:blank"))
+					.andExpect(jsonPath("$.title").value("Forbidden"))
+					.andExpect(jsonPath("$.status").value(403))
+					.andExpect(jsonPath("$.code").value("FORBIDDEN"))
+					.andExpect(jsonPath("$.errors").isEmpty())
+					.andExpect(jsonPath("$.requestId").value(startsWith("req-")))
+					.andReturn();
+			assertThat(authenticatedResponse.getResponse().getContentAsString())
+					.contains(authenticatedResponse.getResponse().getHeader("X-Request-Id"));
+		}
+	}
+
+	@Test
 	void publicSessionEndpointPassesTamperedBearerTokenToRequestValidation() throws Exception {
 		String token = tokenProvider.createAccessToken("101", UserRole.USER) + "tampered";
 		mockMvc.perform(post("/api/v1/sessions").header("Authorization", "Bearer " + token))
