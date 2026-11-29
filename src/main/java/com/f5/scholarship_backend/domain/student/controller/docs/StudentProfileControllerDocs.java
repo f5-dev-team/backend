@@ -6,6 +6,8 @@ import com.f5.scholarship_backend.domain.student.dto.StudentProfileResponse;
 import com.f5.scholarship_backend.global.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -22,7 +24,18 @@ public interface StudentProfileControllerDocs {
 	@ApiResponses({
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "기존 정보 교체", useReturnTypeSchema = true),
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "최초 저장", useReturnTypeSchema = true),
-			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "동시 저장 충돌")
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "요청 형식 또는 입력값 오류",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "인증 정보가 없거나 유효하지 않음",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "학생 권한 없음",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "VERSION_CONFLICT: 동시 저장 충돌",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem")))
 	})
 	ResponseEntity<ApiResponse<StudentProfileResponse>> saveStudentProfile(
 			StudentProfileSaveRequest request, @Parameter(hidden = true) Principal principal,
@@ -33,7 +46,18 @@ public interface StudentProfileControllerDocs {
 	@SecurityRequirement(name = "bearerAuth")
 	@ApiResponses({
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", useReturnTypeSchema = true),
-			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "프로필 미등록")
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "요청 형식 오류",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "인증 정보가 없거나 유효하지 않음",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "학생 권한 없음",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "RESOURCE_NOT_FOUND: 프로필 미등록",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem")))
 	})
 	ResponseEntity<ApiResponse<StudentProfileResponse>> getStudentProfile(
 			@Parameter(hidden = true) Principal principal, @Parameter(hidden = true) HttpServletRequest servletRequest);

@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,7 +25,11 @@ public interface UserControllerDocs {
 	})
 	@ApiResponses({
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(
-					responseCode = "200", description = "이메일 확인 완료", useReturnTypeSchema = true)
+					responseCode = "200", description = "이메일 확인 완료", useReturnTypeSchema = true),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(
+					responseCode = "400", description = "이메일 누락 또는 형식 오류",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem")))
 	})
 	ResponseEntity<ApiResponse<EmailAvailabilityResponse>> checkEmailAvailability(
 			@Parameter(hidden = true) HttpServletRequest servletRequest);
@@ -35,7 +40,13 @@ public interface UserControllerDocs {
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(
 					responseCode = "201", description = "회원가입 완료", useReturnTypeSchema = true),
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(
-					responseCode = "409", description = "이미 사용 중인 이메일")
+					responseCode = "400", description = "요청 형식 또는 입력값 오류",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(
+					responseCode = "409", description = "EMAIL_ALREADY_EXISTS: 이미 사용 중인 이메일",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem")))
 	})
 	ResponseEntity<ApiResponse<UserCreateResponse>> createUser(
 			UserCreateRequest request, @Parameter(hidden = true) HttpServletRequest servletRequest);

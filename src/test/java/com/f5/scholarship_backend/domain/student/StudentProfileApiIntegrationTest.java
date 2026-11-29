@@ -117,6 +117,65 @@ class StudentProfileApiIntegrationTest {
 	}
 
 	@Test
+	void repeatedIdenticalProfileSaveKeepsVersionAndUpdatedAt() throws Exception {
+		AuthenticatedUser user = registerAndLogin("idempotent");
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON).content(profile(750)))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.data.version").value(1));
+		jdbc.update("UPDATE student_profiles SET updated_at = ? WHERE user_id = ?",
+				java.sql.Timestamp.from(Instant.parse("2026-01-01T00:00:00Z")), Long.valueOf(user.userId()));
+		String expectedUpdatedAt = "2026-01-01T09:00:00+09:00";
+		mockMvc.perform(get(PROFILE_URL).header("Authorization", user.authorization()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(1))
+				.andExpect(jsonPath("$.data.updatedAt").value(expectedUpdatedAt));
+
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON).content(profile(750)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(1))
+				.andExpect(jsonPath("$.data.updatedAt").value(expectedUpdatedAt));
+
+		assertThat(jdbc.queryForObject("SELECT version FROM student_profiles WHERE user_id = ?",
+				Long.class, Long.valueOf(user.userId()))).isEqualTo(1L);
+		assertThat(jdbc.queryForObject("SELECT updated_at FROM student_profiles WHERE user_id = ?",
+				java.sql.Timestamp.class, Long.valueOf(user.userId())).toInstant())
+				.isEqualTo(Instant.parse("2026-01-01T00:00:00Z"));
+	}
+
+	@Test
+	void openApiDocumentsProblemDetailsForMemberAuthAndProfileErrors() throws Exception {
+		String openApi = mockMvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsString();
+
+		assertOperationId(openApi, "/api/v1/sessions", "post", "login");
+		assertOperationId(openApi, "/api/v1/admin/sessions", "post", "loginAdmin");
+		assertOperationId(openApi, "/api/v1/users", "post", "createUser");
+		assertOperationId(openApi, "/api/v1/users/email-availability", "get", "checkEmailAvailability");
+		assertOperationId(openApi, PROFILE_URL, "get", "getStudentProfile");
+		assertOperationId(openApi, PROFILE_URL, "put", "saveStudentProfile");
+
+		assertProblemSchema(openApi, "/api/v1/sessions", "post", "400");
+		assertProblemSchema(openApi, "/api/v1/sessions", "post", "401");
+		assertProblemSchema(openApi, "/api/v1/admin/sessions", "post", "400");
+		assertProblemSchema(openApi, "/api/v1/admin/sessions", "post", "401");
+		assertProblemSchema(openApi, "/api/v1/admin/sessions", "post", "403");
+		assertProblemSchema(openApi, "/api/v1/users", "post", "400");
+		assertProblemSchema(openApi, "/api/v1/users", "post", "409");
+		assertProblemSchema(openApi, "/api/v1/users/email-availability", "get", "400");
+		assertProblemSchema(openApi, PROFILE_URL, "get", "400");
+		assertProblemSchema(openApi, PROFILE_URL, "get", "401");
+		assertProblemSchema(openApi, PROFILE_URL, "get", "403");
+		assertProblemSchema(openApi, PROFILE_URL, "get", "404");
+		assertProblemSchema(openApi, PROFILE_URL, "put", "400");
+		assertProblemSchema(openApi, PROFILE_URL, "put", "401");
+		assertProblemSchema(openApi, PROFILE_URL, "put", "403");
+		assertProblemSchema(openApi, PROFILE_URL, "put", "409");
+	}
+
+	@Test
 	void enforcesAuthenticationRoleAndQueryContract() throws Exception {
 		AuthenticatedUser user = registerAndLogin("contract");
 		User admin = users.saveAndFlush(User.create("profile.admin@gachon.ac.kr",
@@ -178,6 +237,17 @@ class StudentProfileApiIntegrationTest {
 				"residence":{"status":"REGISTERED","sidoCode":"41","sigunguCode":"41130"},
 				"gender":null}
 				""".formatted(volunteerMinutes);
+	}
+
+	private void assertOperationId(String openApi, String path, String method, String operationId) {
+		String actual = JsonPath.read(openApi, "$.paths['" + path + "']." + method + ".operationId");
+		assertThat(actual).isEqualTo(operationId);
+	}
+
+	private void assertProblemSchema(String openApi, String path, String method, String statusCode) {
+		String schemaRef = JsonPath.read(openApi, "$.paths['" + path + "']." + method + ".responses['" + statusCode
+				+ "'].content['application/problem+json'].schema['$ref']");
+		assertThat(schemaRef).isEqualTo("#/components/schemas/ApiProblem");
 	}
 
 	private record AuthenticatedUser(String userId, String token) {
