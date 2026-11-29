@@ -6,7 +6,7 @@ on:
 
 concurrency:
   group: deploy-ec2-server
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -50,7 +50,7 @@ jobs:
           proxy_key: ${{ secrets.BASTION_SSH_KEY }}
           proxy_fingerprint: ${{ secrets.BASTION_FINGERPRINT }}
           source: "deploy-staging/*"
-          target: "~/scholarship-deploy"
+          target: "~/scholarship-deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}"
           strip_components: 1 # 서버에 deploy-staging 폴더명 없이 알맹이만 깔끔하게 넣음
 
       # 4. 전송할 JAR 파일의 정확한 이름을 추출하여 환경 변수에 저장
@@ -69,6 +69,7 @@ jobs:
           proxy_username: ${{ secrets.BASTION_USER }}
           proxy_key: ${{ secrets.BASTION_SSH_KEY }}
           proxy_fingerprint: ${{ secrets.BASTION_FINGERPRINT }}
+          script_stop: true
           script: |
-            chmod +x ~/scholarship-deploy/deploy.sh
-            ~/scholarship-deploy/deploy.sh ${{ env.JAR_FILE }}
+            chmod +x ~/scholarship-deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}/deploy.sh
+            ~/scholarship-deploy/incoming/${{ github.run_id }}-${{ github.run_attempt }}/deploy.sh ${{ env.JAR_FILE }}

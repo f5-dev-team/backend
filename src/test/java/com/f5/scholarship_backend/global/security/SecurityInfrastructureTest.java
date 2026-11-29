@@ -17,7 +17,9 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
@@ -102,6 +104,48 @@ class SecurityInfrastructureTest {
 
 		assertUnauthorized(mockMvc.perform(get(PROTECTED_ADMIN_URL)
 				.header("Authorization", "Bearer " + tokenWithWhitespace)));
+	}
+
+	@Test
+	void allowsPublicActuatorHealthCheck() throws Exception {
+		mockMvc.perform(get("/actuator/health"))
+				.andExpect(status().isOk());
+	}
+
+	@Test
+	void deniesNonHealthActuatorEndpointsWithProblemDetails() throws Exception {
+		String adminToken = tokenProvider.createAccessToken("201", UserRole.ADMIN);
+		for (String path : new String[]{"/actuator/env", "/actuator/beans", "/actuator/info"}) {
+			var response = mockMvc.perform(get(path))
+					.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+					.andExpect(header().string("Cache-Control", "no-store"))
+					.andExpect(header().string("X-Request-Id", startsWith("req-")))
+					.andExpect(jsonPath("$.type").value("about:blank"))
+					.andExpect(jsonPath("$.title").value(anyOf(is("Unauthorized"), is("Forbidden"))))
+					.andExpect(jsonPath("$.status").value(anyOf(is(401), is(403))))
+					.andExpect(jsonPath("$.code").value(anyOf(is("TOKEN_INVALID"), is("FORBIDDEN"))))
+					.andExpect(jsonPath("$.errors").isEmpty())
+					.andExpect(jsonPath("$.requestId").value(startsWith("req-")))
+					.andReturn();
+			assertThat(response.getResponse().getContentAsString())
+					.contains(response.getResponse().getHeader("X-Request-Id"));
+
+			var authenticatedResponse = mockMvc.perform(get(path)
+							.header("Authorization", "Bearer " + adminToken))
+					.andExpect(status().isForbidden())
+					.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+					.andExpect(header().string("Cache-Control", "no-store"))
+					.andExpect(header().string("X-Request-Id", startsWith("req-")))
+					.andExpect(jsonPath("$.type").value("about:blank"))
+					.andExpect(jsonPath("$.title").value("Forbidden"))
+					.andExpect(jsonPath("$.status").value(403))
+					.andExpect(jsonPath("$.code").value("FORBIDDEN"))
+					.andExpect(jsonPath("$.errors").isEmpty())
+					.andExpect(jsonPath("$.requestId").value(startsWith("req-")))
+					.andReturn();
+			assertThat(authenticatedResponse.getResponse().getContentAsString())
+					.contains(authenticatedResponse.getResponse().getHeader("X-Request-Id"));
+		}
 	}
 
 	@Test
