@@ -13,7 +13,7 @@ public class CrawlError {
 	@Column(name = "crawl_error_id") private Long id;
 	@Column(name = "crawl_run_id", nullable = false) private Long runId;
 	@Column(nullable = false, length = 64) private String code;
-	@Lob @Column(nullable = false) private String message;
+	@Column(nullable = false, columnDefinition = "TEXT") private String message;
 	@Column(name = "source_url", length = 2048) private String sourceUrl;
 	@Column(name = "occurred_at", nullable = false) private Instant occurredAt;
 

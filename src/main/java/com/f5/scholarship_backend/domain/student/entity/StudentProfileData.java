@@ -17,11 +17,13 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Embeddable
 public record StudentProfileData(
 		@Column(name = "department_code", length = 100) String departmentCode,
-		Integer grade,
+		@JdbcTypeCode(SqlTypes.SMALLINT) Integer grade,
 		@Enumerated(EnumType.STRING) @Column(length = 20) EnrollmentStatus enrollmentStatus,
 		@Column(precision = 5, scale = 2) BigDecimal cumulativeGpa,
 		@Column(precision = 5, scale = 2) BigDecimal previousSemesterGpa,

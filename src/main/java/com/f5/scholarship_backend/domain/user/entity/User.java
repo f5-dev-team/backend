@@ -15,6 +15,8 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "users", uniqueConstraints = @UniqueConstraint(
@@ -46,6 +48,7 @@ public class User {
 	private Instant termsAgreedAt;
 
 	@Column(name = "notification_agreed", nullable = false)
+	@JdbcTypeCode(SqlTypes.TINYINT)
 	private boolean notificationAgreed;
 
 	protected User() {}

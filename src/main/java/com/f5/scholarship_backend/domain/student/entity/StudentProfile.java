@@ -33,7 +33,7 @@ public class StudentProfile {
 	private StudentProfileData data;
 
 	@Column(name = "version", nullable = false)
-	private int version;
+	private long version;
 
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
@@ -45,7 +45,7 @@ public class StudentProfile {
 		StudentProfile profile = new StudentProfile();
 		profile.user = user;
 		profile.data = data;
-		profile.version = 1;
+		profile.version = 1L;
 		profile.updatedAt = savedAt.truncatedTo(ChronoUnit.MICROS);
 		return profile;
 	}
