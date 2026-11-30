@@ -13,6 +13,10 @@ spring:
       pool:
         size: 2
 
+student-profile:
+  department-max-grades:
+    CS: ${STUDENT_PROFILE_DEPARTMENT_MAX_GRADES_CS:4}
+
 app:
   logging:
     service: backend

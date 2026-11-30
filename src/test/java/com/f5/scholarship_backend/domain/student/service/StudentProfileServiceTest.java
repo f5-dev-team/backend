@@ -10,11 +10,25 @@ import com.f5.scholarship_backend.domain.student.repository.StudentProfileReposi
 import com.f5.scholarship_backend.domain.user.repository.UserRepository;
 import com.f5.scholarship_backend.global.exception.BusinessException;
 import com.f5.scholarship_backend.global.exception.ErrorCode;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 class StudentProfileServiceTest {
+	@Test
+	void missingDepartmentCatalogFailsDuringApplicationStartup() {
+		new ApplicationContextRunner()
+				.withUserConfiguration(StudentProfilePropertiesConfiguration.class)
+				.run(context -> {
+					org.assertj.core.api.Assertions.assertThat(context).hasFailed();
+					org.assertj.core.api.Assertions.assertThat(context.getStartupFailure())
+							.hasStackTraceContaining("departmentMaxGrades");
+				});
+	}
+
 	@Test
 	void missingDepartmentCatalogDoesNotAllowUnvalidatedDepartment() throws Exception {
 		var repository = mock(StudentProfileRepository.class);
@@ -31,5 +45,10 @@ class StudentProfileServiceTest {
 								.isEqualTo(ErrorCode.SERVICE_UNAVAILABLE));
 		verify(repository).lockAccountRole(101L);
 		verifyNoMoreInteractions(repository);
+	}
+
+	@Configuration(proxyBeanMethods = false)
+	@EnableConfigurationProperties(StudentProfileProperties.class)
+	static class StudentProfilePropertiesConfiguration {
 	}
 }
