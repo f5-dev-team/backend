@@ -14,7 +14,7 @@ public class CrawlState {
 	@Id @Column(name = "scholarship_id") private Long scholarshipId;
 	@Column(name = "last_source_fingerprint", length = 64) private String lastSourceFingerprint;
 	@Column(name = "last_imported_version", nullable = false) private int lastImportedVersion;
-	@Lob @Column(name = "candidate_payload", columnDefinition = "LONGTEXT") private String candidatePayload;
+	@Column(name = "candidate_payload", columnDefinition = "LONGTEXT") private String candidatePayload;
 	@Column(name = "candidate_fingerprint", length = 64) private String candidateFingerprint;
 	@Column(name = "requires_review", nullable = false) private boolean requiresReview;
 	@Column(name = "observed_at", nullable = false) private Instant observedAt;

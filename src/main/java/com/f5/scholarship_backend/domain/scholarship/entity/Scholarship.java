@@ -19,7 +19,7 @@ public class Scholarship {
 	@Column(name = "source_item_key", nullable = false, length = 64) private String sourceItemKey;
 	@Column(name = "processing_status", nullable = false, length = 20) private String processingStatus;
 	@Column(name = "processing_error_code", length = 64) private String processingErrorCode;
-	@Lob @Column(name = "processing_error_message") private String processingErrorMessage;
+	@Column(name = "processing_error_message", columnDefinition = "TEXT") private String processingErrorMessage;
 	@Column(name = "collected_at", nullable = false) private Instant collectedAt;
 	@Column(name = "status_updated_at", nullable = false) private Instant statusUpdatedAt;
 	@Column(name = "document_analysis_id", length = 128) private String documentAnalysisId;
