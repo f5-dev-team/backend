@@ -1,6 +1,9 @@
 package com.f5.scholarship_backend.domain.student;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import com.f5.scholarship_backend.domain.user.entity.User;
@@ -47,6 +50,8 @@ class StudentProfileApiIntegrationTest {
 	private PasswordEncoder passwordEncoder;
 	@Autowired
 	private JwtTokenProvider tokenProvider;
+	@Autowired
+	private Clock clock;
 
 	private final List<Long> createdUserIds = new ArrayList<>();
 
@@ -169,8 +174,9 @@ class StudentProfileApiIntegrationTest {
 				"2004-06-01", "41", "41130"));
 		assertProfileValidationError(user, profile("CS", 750, 3, 2027, "TEN_BRACKETS", "4",
 				"2004-06-01", "41", "41130"));
+		String futureBirthDate = LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul"))).plusDays(1).toString();
 		assertProfileValidationError(user, profile("CS", 750, 3, 2026, "TEN_BRACKETS", "4",
-				"2027-01-01", "41", "41130"));
+				futureBirthDate, "41", "41130"));
 		assertProfileValidationError(user, profile("CS", 750, 3, 2026, "TEN_BRACKETS", "4",
 				"2004-06-01", "99", "41130"));
 		assertProfileValidationError(user, profile("CS", 750, 3, 2026, "TEN_BRACKETS", "4",
