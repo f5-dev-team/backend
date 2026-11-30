@@ -6,13 +6,19 @@ import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import com.f5.scholarship_backend.domain.analysis.entity.AnalysisEvidence;
 import com.f5.scholarship_backend.domain.analysis.enums.AnalysisStatus;
 import com.f5.scholarship_backend.domain.analysis.enums.ApplicationPeriodStatus;
+import com.f5.scholarship_backend.domain.analysis.enums.EvidenceStatus;
+import com.f5.scholarship_backend.domain.analysis.repository.AnalysisEvidenceRepository;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository;
+import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository.AnalysisTarget;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisJobRepository;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipConditionRepository;
+import org.jsoup.Jsoup;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,18 +29,22 @@ class AnalysisExecution {
 	private static final int EXECUTION_TIMEOUT_SECONDS = 60;
 	private static final Duration ABANDONED_AFTER = Duration.ofMinutes(5);
 	private static final String FAILURE_CODE = "ANALYSIS_PROCESSING_FAILED";
+	private static final Pattern WHITESPACE = Pattern.compile("[\\p{Z}\\s]+");
 
 	private final AnalysisJobRepository jobs;
 	private final AnalysisItemRepository items;
+	private final AnalysisEvidenceRepository evidence;
 	private final ScholarshipConditionRepository conditions;
 	private final AnalysisResultEvaluator evaluator;
 	private final JsonMapper json;
 	private final Clock clock;
 
 	AnalysisExecution(AnalysisJobRepository jobs, AnalysisItemRepository items,
-			ScholarshipConditionRepository conditions, AnalysisResultEvaluator evaluator, JsonMapper json, Clock clock) {
+			AnalysisEvidenceRepository evidence, ScholarshipConditionRepository conditions, AnalysisResultEvaluator evaluator,
+			JsonMapper json, Clock clock) {
 		this.jobs = jobs;
 		this.items = items;
+		this.evidence = evidence;
 		this.conditions = conditions;
 		this.evaluator = evaluator;
 		this.json = json;
@@ -69,14 +79,53 @@ class AnalysisExecution {
 			}
 			var item = target.getItem();
 			var requirements = byScholarship.getOrDefault(item.getId().scholarshipId(), List.of());
-			var result = evaluator.evaluate(profile, requirements, !Boolean.FALSE.equals(target.getRequirementsComplete()),
+			boolean requirementsComplete = !Boolean.FALSE.equals(target.getRequirementsComplete());
+			var result = evaluator.evaluate(profile, requirements, requirementsComplete,
 					job.getCreatedAt(), target.getStartAt(), target.getEndAt());
+			var sources = evidenceFor(target, result.evidence());
+			EvidenceStatus evidenceStatus = EvidenceStatus.UNAVAILABLE;
+			if (!sources.isEmpty()) {
+				evidence.saveAll(sources);
+				// A document ID identifies the attachment, but its extracted text is not available here.
+				boolean allQuotesVerified = sources.size() == requirements.size()
+						&& sources.stream().allMatch(source -> source.getDocumentId() == null);
+				evidenceStatus = requirementsComplete && allQuotesVerified
+						? EvidenceStatus.AVAILABLE : EvidenceStatus.PARTIAL;
+			}
 			String periodMessage = result.period() == ApplicationPeriodStatus.UNKNOWN ? "공고에서 신청 기간을 확인해 주세요." : null;
 			item.complete(result.status(), result.period(), periodMessage, json.writeValueAsString(result.reasons()),
 					json.writeValueAsString(result.unmet()), json.writeValueAsString(result.unresolved()),
-					laterOf(now(), job.getStartedAt()));
+					evidenceStatus, laterOf(now(), job.getStartedAt()));
 		}
 		job.complete(now());
+	}
+
+	private static List<AnalysisEvidence> evidenceFor(AnalysisTarget target,
+			List<AnalysisResultEvaluator.EvaluatedCondition> evaluated) {
+		if (evaluated.isEmpty()) {
+			return List.of();
+		}
+		var id = target.getItem().getId();
+		String body = target.getSourceText() == null ? "" : normalize(Jsoup.parse(target.getSourceText()).text());
+		return evaluated.stream()
+				.filter(entry -> {
+					String quote = normalize(entry.source().getSourceQuote());
+					return !quote.isEmpty() && (entry.source().getSourceDocumentId() != null || body.contains(quote));
+				})
+				.map(entry -> {
+					var source = entry.source();
+					Long documentId = source.getSourceDocumentId();
+					String explanation = documentId == null ? entry.explanation()
+							: entry.explanation() + " 첨부파일의 인용 문장은 원문에서 직접 확인해 주세요.";
+					return new AnalysisEvidence(id.analysisId(), id.scholarshipId(), target.getVersion(), source.getConditionId(),
+							documentId, source.getSourceQuote(), explanation,
+							documentId == null ? null : source.getSourcePage(), source.getSourceSection(), target.getSourceUrl());
+				})
+				.toList();
+	}
+
+	private static String normalize(String text) {
+		return WHITESPACE.matcher(text).replaceAll(" ").strip();
 	}
 
 	@Transactional

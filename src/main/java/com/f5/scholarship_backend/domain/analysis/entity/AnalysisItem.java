@@ -73,7 +73,7 @@ public class AnalysisItem implements Persistable<AnalysisItem.Key> {
 	}
 
 	public void complete(EligibilityStatus eligibility, ApplicationPeriodStatus period, String periodMessage,
-			String reasons, String unmet, String unresolved, Instant now) {
+			String reasons, String unmet, String unresolved, EvidenceStatus evidenceStatus, Instant now) {
 		if (exclusionReason != null || resultCompletedAt != null) {
 			throw new IllegalStateException("Only a pending analysis target can be completed");
 		}
@@ -83,8 +83,12 @@ public class AnalysisItem implements Persistable<AnalysisItem.Key> {
 		this.reasons = reasons;
 		unmetConditions = unmet;
 		unresolvedConditions = unresolved;
-		evidenceStatus = EvidenceStatus.UNAVAILABLE;
-		evidenceMessage = "상세 원문 근거는 현재 제공할 수 없습니다.";
+		this.evidenceStatus = evidenceStatus;
+		evidenceMessage = switch (evidenceStatus) {
+			case AVAILABLE -> null;
+			case PARTIAL -> "일부 판정 근거만 제공할 수 있습니다.";
+			case UNAVAILABLE -> "상세 원문 근거는 현재 제공할 수 없습니다.";
+		};
 		resultCompletedAt = now;
 	}
 
