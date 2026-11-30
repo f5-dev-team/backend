@@ -5,10 +5,10 @@ import ch.qos.logback.core.PropertyDefinerBase;
 public class SafeInstanceIdPropertyDefiner extends PropertyDefinerBase {
 	@Override
 	public String getPropertyValue() {
-		String value = System.getProperty("app.logging.instance-id");
-		if (value == null || value.isBlank()) {
-			value = System.getenv("LOG_INSTANCE_ID");
-		}
+		return sanitize(getContext().getProperty("INSTANCE_ID_SOURCE"));
+	}
+
+	public static String sanitize(String value) {
 		if (value == null) {
 			return "backend-01";
 		}

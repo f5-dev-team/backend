@@ -2,6 +2,7 @@
 	<statusListener class="com.f5.scholarship_backend.global.logging.LogWriteFailureStatusListener"/>
 	<springProperty scope="context" name="LOG_DIR" source="app.logging.directory" defaultValue="./logs"/>
 	<springProperty scope="context" name="SERVICE" source="app.logging.service" defaultValue="backend"/>
+	<springProperty scope="context" name="INSTANCE_ID_SOURCE" source="app.logging.instance-id" defaultValue="backend-01"/>
 	<define name="INSTANCE_ID" class="com.f5.scholarship_backend.global.logging.SafeInstanceIdPropertyDefiner"/>
 
 	<appender name="FRAMEWORK_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">

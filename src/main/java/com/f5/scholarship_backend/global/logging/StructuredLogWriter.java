@@ -53,7 +53,7 @@ public class StructuredLogWriter {
 		this.service = safeConfigurationValue(service, "backend");
 		this.component = safeConfigurationValue(component, "api");
 		this.environment = safeEnvironment(environment);
-		this.instanceId = sanitizeInstanceId(instanceId);
+		this.instanceId = SafeInstanceIdPropertyDefiner.sanitize(instanceId);
 	}
 
 	public void logHttpCompleted(HttpServletRequest request, int status) {
@@ -284,15 +284,6 @@ public class StructuredLogWriter {
 			end--;
 		}
 		return value.substring(0, end);
-	}
-
-	private static String sanitizeInstanceId(String value) {
-		String sanitized = value == null ? "" : value.replaceAll("[^a-zA-Z0-9._-]", "");
-		if (sanitized.length() > 128) {
-			sanitized = sanitized.substring(0, 128);
-		}
-		return sanitized.isBlank() || sanitized.equals(".") || sanitized.equals("..")
-				? "backend-01" : sanitized;
 	}
 
 	private static String safeConfigurationValue(String value, String fallback) {

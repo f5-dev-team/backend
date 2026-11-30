@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,6 +20,20 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class StructuredLogWriterTest {
+	@Test
+	void logbackDefinerUsesSpringContextSourceAndSharedInstanceIdRules() {
+		LoggerContext context = new LoggerContext();
+		context.putProperty("INSTANCE_ID_SOURCE", "../../node 1");
+		SafeInstanceIdPropertyDefiner definer = new SafeInstanceIdPropertyDefiner();
+		definer.setContext(context);
+
+		assertThat(definer.getPropertyValue()).isEqualTo("....node1");
+		assertThat(SafeInstanceIdPropertyDefiner.sanitize(" ")).isEqualTo("backend-01");
+		assertThat(SafeInstanceIdPropertyDefiner.sanitize(".")).isEqualTo("backend-01");
+		assertThat(SafeInstanceIdPropertyDefiner.sanitize("..")).isEqualTo("backend-01");
+		assertThat(SafeInstanceIdPropertyDefiner.sanitize("a".repeat(129))).hasSize(128);
+	}
+
 	@Test
 	void serializesAllFieldsAndTruncatesLargeDiagnosticDataAsValidJson() {
 		Logger logger = (Logger) LoggerFactory.getLogger("JSONL");
@@ -65,6 +80,7 @@ class StructuredLogWriterTest {
 				assertThat(event.has(key)).isTrue();
 			}
 			assertThat(event.get("instanceId").asText()).matches("[a-zA-Z0-9._-]+");
+			assertThat(event.get("instanceId").asText()).isEqualTo("....node1");
 			assertThat(event.get("level").asText()).isEqualTo("ERROR");
 			assertThat(event.get("http").get("route").asText()).isEqualTo("/api/v1/analyses/{analysisId}");
 			assertThat(event.get("message").asText().length()).isLessThanOrEqualTo(1_000);
@@ -98,4 +114,5 @@ class StructuredLogWriterTest {
 			appender.stop();
 		}
 	}
+
 }
