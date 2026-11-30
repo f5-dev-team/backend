@@ -7,6 +7,7 @@ import com.f5.scholarship_backend.domain.user.enums.UserRole;
 import com.f5.scholarship_backend.domain.user.service.UserService;
 import com.f5.scholarship_backend.global.config.JsonConfig;
 import com.f5.scholarship_backend.global.config.RequestIdFilter;
+import com.f5.scholarship_backend.global.logging.StructuredLogWriter;
 import java.time.OffsetDateTime;
 import java.util.stream.Stream;
 import java.util.regex.Matcher;
@@ -27,6 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 import org.mockito.ArgumentCaptor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
@@ -37,7 +39,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(UserController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import({JsonConfig.class, UserControllerTest.TestMockMvcConfiguration.class})
+@Import({JsonConfig.class, StructuredLogWriter.class, UserControllerTest.TestMockMvcConfiguration.class})
 @ActiveProfiles("test")
 class UserControllerTest {
 	private static final String USERS_URL = "/api/v1/users";
@@ -51,8 +53,9 @@ class UserControllerTest {
 	@TestConfiguration(proxyBeanMethods = false)
 	static class TestMockMvcConfiguration {
 		@Bean
-		MockMvcBuilderCustomizer requestIdFilterForControllerTest() {
-			return builder -> builder.addFilters(new RequestIdFilter());
+		MockMvcBuilderCustomizer requestIdFilterForControllerTest(JsonMapper mapper) {
+			StructuredLogWriter logWriter = new StructuredLogWriter(mapper, "backend", "api", "test", "backend-01");
+			return builder -> builder.addFilters(new RequestIdFilter(logWriter));
 		}
 	}
 

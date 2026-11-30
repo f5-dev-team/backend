@@ -13,6 +13,14 @@ spring:
       pool:
         size: 2
 
+app:
+  logging:
+    service: backend
+    component: api
+    environment: ${APP_ENVIRONMENT:local}
+    instance-id: ${LOG_INSTANCE_ID:backend-01}
+    directory: ${LOG_DIR:./logs}
+
 document-analysis:
   enabled: ${DOCUMENT_ANALYSIS_ENABLED:false}
   base-url: ${FASTAPI_DOCUMENT_ANALYSIS_BASE_URL:http://localhost:8000}

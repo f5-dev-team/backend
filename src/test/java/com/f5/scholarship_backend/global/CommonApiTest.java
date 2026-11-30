@@ -1,6 +1,9 @@
 package com.f5.scholarship_backend.global;
 
 import java.util.Map;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.f5.scholarship_backend.global.config.RequestIdFilter;
 import com.f5.scholarship_backend.global.exception.BusinessException;
 import com.f5.scholarship_backend.global.exception.ErrorCode;
@@ -8,6 +11,7 @@ import com.f5.scholarship_backend.global.response.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -19,6 +23,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -37,6 +42,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class CommonApiTest {
 	@Autowired
 	private MockMvc mockMvc;
+	@Autowired
+	private JsonMapper jsonMapper;
 
 	@Test
 	void successUsesDataAndServerGeneratedRequestId() throws Exception {
@@ -107,11 +114,84 @@ class CommonApiTest {
 
 	@Test
 	void internalInvariantFailureIs500WithoutInternalMessage() throws Exception {
-		mockMvc.perform(get("/test/common/internal"))
-				.andExpect(status().isInternalServerError())
-				.andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"))
-				.andExpect(content().string(not(containsString("private-database-password"))));
-		assertThat(MDC.get("requestId")).isNull();
+		ListAppender<ILoggingEvent> appender = attachJsonlAppender();
+		try {
+			mockMvc.perform(get("/test/common/internal"))
+					.andExpect(status().isInternalServerError())
+					.andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"))
+					.andExpect(content().string(not(containsString("private-database-password"))));
+			assertThat(MDC.get("requestId")).isNull();
+			assertThat(appender.list).hasSize(1);
+			var event = jsonMapper.readTree(appender.list.get(0).getFormattedMessage());
+			assertThat(event.get("level").asText()).isEqualTo("ERROR");
+			assertThat(event.get("exception").get("type").asText()).isEqualTo(IllegalArgumentException.class.getName());
+			assertThat(event.get("exception").get("stackTrace").asText()).contains("TestController.internal");
+			assertThat(event.get("exception").get("stackTrace").asText()).doesNotContain("private-database-password");
+		} finally {
+			detachJsonlAppender(appender);
+		}
+	}
+
+	@Test
+	void validationFailureLogsSafeJsonlWithProblemInstanceAndMatchedRoute() throws Exception {
+		ListAppender<ILoggingEvent> appender = attachJsonlAppender();
+		try {
+			var response = mockMvc.perform(post("/test/common/input")
+							.param("undefinedQueryField", "must-not-be-logged")
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("{\"name\":\"\"}"))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+					.andReturn();
+			assertThat(appender.list).hasSize(1);
+
+			String line = appender.list.get(0).getFormattedMessage();
+			var event = jsonMapper.readTree(line);
+			assertThat(event.size()).isEqualTo(14);
+			assertThat(event.get("level").asText()).isEqualTo("WARN");
+			assertThat(event.get("code").asText()).isEqualTo("VALIDATION_ERROR");
+			assertThat(event.get("exception").isNull()).isTrue();
+			assertThat(event.get("context").get("problemInstance").asText())
+					.isEqualTo(jsonMapper.readTree(response.getResponse().getContentAsString())
+							.get("instance").asText());
+			assertThat(event.get("context").get("validationFields").get(0).asText()).isEqualTo("name");
+			assertThat(event.get("http").get("route").asText()).isEqualTo("/test/common/input");
+			assertThat(line).doesNotContain("undefinedQueryField", "must-not-be-logged");
+		} finally {
+			detachJsonlAppender(appender);
+		}
+	}
+
+	@Test
+	void unknownJsonInputKeyIsNotCopiedIntoStructuredLog() throws Exception {
+		ListAppender<ILoggingEvent> appender = attachJsonlAppender();
+		try {
+			mockMvc.perform(post("/test/common/input").contentType(MediaType.APPLICATION_JSON)
+							.content("{\"name\":\"valid\",\"unrecognizedSensitiveKey\":\"do-not-log-this\"}"))
+					.andExpect(status().isBadRequest());
+			assertThat(appender.list).hasSize(1);
+			String line = appender.list.get(0).getFormattedMessage();
+			assertThat(line).doesNotContain("unrecognizedSensitiveKey", "do-not-log-this");
+			assertThat(jsonMapper.readTree(line).get("context").has("validationFields")).isFalse();
+		} finally {
+			detachJsonlAppender(appender);
+		}
+	}
+
+	@Test
+	void expectedInProgressAnalysisConflictIsLoggedAsActivityInfo() throws Exception {
+		ListAppender<ILoggingEvent> appender = attachJsonlAppender();
+		try {
+			mockMvc.perform(get("/test/common/business").param("code", "ANALYSIS_NOT_COMPLETED"))
+					.andExpect(status().isConflict());
+			assertThat(appender.list).hasSize(1);
+			var event = jsonMapper.readTree(appender.list.get(0).getFormattedMessage());
+			assertThat(event.get("level").asText()).isEqualTo("INFO");
+			assertThat(event.get("code").asText()).isEqualTo("ANALYSIS_NOT_COMPLETED");
+			assertThat(event.get("http").get("status").asInt()).isEqualTo(409);
+		} finally {
+			detachJsonlAppender(appender);
+		}
 	}
 
 	@Test
@@ -138,6 +218,20 @@ class CommonApiTest {
 		} finally {
 			MDC.remove("requestId");
 		}
+	}
+
+	private ListAppender<ILoggingEvent> attachJsonlAppender() {
+		Logger logger = (Logger) LoggerFactory.getLogger("JSONL");
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		return appender;
+	}
+
+	private void detachJsonlAppender(ListAppender<ILoggingEvent> appender) {
+		Logger logger = (Logger) LoggerFactory.getLogger("JSONL");
+		logger.detachAppender(appender);
+		appender.stop();
 	}
 
 	@RestController

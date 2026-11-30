@@ -4,8 +4,12 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.f5.scholarship_backend.domain.user.enums.UserRole;
 import io.jsonwebtoken.ExpiredJwtException;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -80,6 +84,35 @@ class SecurityInfrastructureTest {
 
 		String token = tokenProvider.createAccessToken("101", UserRole.USER) + "tampered";
 		assertUnauthorized(mockMvc.perform(get(PROTECTED_ADMIN_URL).header("Authorization", "Bearer " + token)));
+	}
+
+	@Test
+	void logsSecurityFailuresOnceWithoutRecordingBearerToken() throws Exception {
+		Logger logger = (Logger) LoggerFactory.getLogger("JSONL");
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			String tamperedToken = tokenProvider.createAccessToken("101", UserRole.USER) + "tampered";
+			assertUnauthorized(mockMvc.perform(get(PROTECTED_ADMIN_URL)
+					.header("Authorization", "Bearer " + tamperedToken)));
+			assertThat(appender.list).hasSize(1);
+			String unauthorized = appender.list.get(0).getFormattedMessage();
+			assertThat(unauthorized).contains("\"level\":\"WARN\"", "\"code\":\"TOKEN_INVALID\"")
+					.doesNotContain(tamperedToken);
+
+			appender.list.clear();
+			String userToken = tokenProvider.createAccessToken("101", UserRole.USER);
+			mockMvc.perform(get(PROTECTED_ADMIN_URL).header("Authorization", "Bearer " + userToken))
+					.andExpect(status().isForbidden());
+			assertThat(appender.list).hasSize(1);
+			String forbidden = appender.list.get(0).getFormattedMessage();
+			assertThat(forbidden).contains("\"level\":\"WARN\"", "\"code\":\"FORBIDDEN\"")
+					.doesNotContain(userToken);
+		} finally {
+			logger.detachAppender(appender);
+			appender.stop();
+		}
 	}
 
 	@Test

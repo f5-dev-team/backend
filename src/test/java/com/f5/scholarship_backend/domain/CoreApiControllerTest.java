@@ -24,6 +24,7 @@ import com.f5.scholarship_backend.global.config.JsonConfig;
 import com.f5.scholarship_backend.global.config.RequestIdFilter;
 import com.f5.scholarship_backend.global.exception.BusinessException;
 import com.f5.scholarship_backend.global.exception.ErrorCode;
+import com.f5.scholarship_backend.global.logging.StructuredLogWriter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -56,14 +57,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest({StudentProfileController.class, AnalysisController.class})
 @AutoConfigureMockMvc(addFilters = false)
-@Import({JsonConfig.class, CoreApiControllerTest.TestMockMvcConfiguration.class})
+@Import({JsonConfig.class, StructuredLogWriter.class, CoreApiControllerTest.TestMockMvcConfiguration.class})
 @ActiveProfiles("test")
 class CoreApiControllerTest {
 	@TestConfiguration(proxyBeanMethods = false)
 	static class TestMockMvcConfiguration {
 		@Bean
-		MockMvcBuilderCustomizer requestIdFilterForControllerTest() {
-			return builder -> builder.addFilters(new RequestIdFilter());
+		MockMvcBuilderCustomizer requestIdFilterForControllerTest(JsonMapper mapper) {
+			StructuredLogWriter logWriter = new StructuredLogWriter(mapper, "backend", "api", "test", "backend-01");
+			return builder -> builder.addFilters(new RequestIdFilter(logWriter));
 		}
 	}
 
