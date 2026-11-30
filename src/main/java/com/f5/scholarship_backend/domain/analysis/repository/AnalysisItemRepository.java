@@ -24,7 +24,7 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 
 	@Query("""
 			select i as item, v.version as version, v.applicationStartAt as startAt, v.applicationEndAt as endAt,
-			       v.requirementsComplete as requirementsComplete
+			       v.requirementsComplete as requirementsComplete, v.sourceUrl as sourceUrl, v.sourceText as sourceText
 			from AnalysisItem i left join ScholarshipVersion v
 			    on v.scholarshipId = i.scholarshipId and v.version = i.scholarshipVersion
 			where i.analysisId = :analysisId and i.exclusionReason is null
@@ -38,6 +38,8 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 		Instant getStartAt();
 		Instant getEndAt();
 		Boolean getRequirementsComplete();
+		String getSourceUrl();
+		String getSourceText();
 	}
 
 	String COMPLETED_RESULTS = """

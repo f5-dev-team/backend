@@ -52,12 +52,18 @@ class AnalysisResultEvaluator {
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
 			Instant startAt, Instant endAt) {
 		var evaluations = new ArrayList<ConditionEvaluation>();
+		var evidence = new ArrayList<EvaluatedCondition>();
 		var unmet = new ArrayList<ConditionResult>();
 		var unresolved = new ArrayList<ConditionResult>();
 		for (var condition : conditions) {
 			JsonNode actual = profile.path(condition.getFieldName());
 			var evaluation = evaluateCondition(condition, actual);
 			evaluations.add(evaluation);
+			if (condition.getSourceQuote() != null && !condition.getSourceQuote().isBlank()) {
+				String explanation = evaluation.status() == ConditionStatus.MET
+						? "저장된 학생 정보가 공고의 조건을 충족합니다." : conditionMessage(evaluation.reason());
+				evidence.add(new EvaluatedCondition(condition, explanation));
+			}
 			switch (evaluation.status()) {
 				case MET -> { }
 				case NOT_MET -> unmet.add(conditionResult(condition, actual, evaluation));
@@ -71,7 +77,7 @@ class AnalysisResultEvaluator {
 					null, null, reason, "저장된 자격조건을 확인할 수 없습니다."));
 		}
 		return new Result(finalResult.status(), periodAt(acceptedAt, startAt, endAt),
-				List.of(summary(finalResult.status())), unmet, unresolved);
+				List.of(summary(finalResult.status())), unmet, unresolved, evidence);
 	}
 
 	private ConditionEvaluation evaluateCondition(ScholarshipCondition condition, JsonNode actual) {
@@ -207,13 +213,16 @@ class AnalysisResultEvaluator {
 		String field = condition.getFieldName();
 		JsonNode actualValue = actual.isNumber() || actual.isString() ? actual : null;
 		String unit = evaluation.gap() == null ? null : "grade".equals(field) ? "학년" : "학점";
-		String message = switch (evaluation.reason()) {
+		return new ConditionResult(condition.getConditionId(), field, condition.isRequired(), actualValue,
+				condition.getDescription(), evaluation.gap(), unit, evaluation.reason(), conditionMessage(evaluation.reason()));
+	}
+
+	private static String conditionMessage(ConditionReason reason) {
+		return switch (reason) {
 			case CONDITION_NOT_MET -> "저장된 학생 정보가 공고의 조건을 충족하지 않습니다.";
 			case PROFILE_VALUE_MISSING -> "조건을 비교할 학생 정보가 필요합니다.";
 			default -> "공고 원문에서 조건을 직접 확인해 주세요.";
 		};
-		return new ConditionResult(condition.getConditionId(), field, condition.isRequired(), actualValue,
-				condition.getDescription(), evaluation.gap(), unit, evaluation.reason(), message);
 	}
 
 	private static ApplicationPeriodStatus periodAt(Instant at, Instant start, Instant end) {
@@ -238,6 +247,8 @@ class AnalysisResultEvaluator {
 	}
 
 	record Result(EligibilityStatus status, ApplicationPeriodStatus period, List<String> reasons,
-			List<ConditionResult> unmet, List<ConditionResult> unresolved) { }
+			List<ConditionResult> unmet, List<ConditionResult> unresolved, List<EvaluatedCondition> evidence) { }
+
+	record EvaluatedCondition(ScholarshipCondition source, String explanation) { }
 
 }

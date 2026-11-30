@@ -45,6 +45,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -168,7 +169,8 @@ class AnalysisWorkerIntegrationTest {
 	@Test
 	void rollsBackAllItemsAndPublishesFailureWhenARequiredVersionIsMissing() {
 		long first = addScholarship("valid", "READY");
-		addCondition(first, 1, "grade", "EQ", "3", "", true);
+		addCondition(first, 1, "grade", "EQ", "3", "3학년 학생", true);
+		setSourceText(first, "3학년 학생");
 		long missing = addScholarship("missing", "READY");
 		long id = startAnalysis();
 
@@ -181,6 +183,8 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(status.failure().code()).isEqualTo("ANALYSIS_PROCESSING_FAILED");
 		assertThat(status.completedAt()).isNotNull();
 		assertThat(queryResult(id, first, "eligibility_status")).isNull();
+		assertThat(jdbc.queryForObject("select count(*) from analysis_evidence where analysis_id = ?", Long.class, id))
+				.isZero();
 		assertThat(jdbc.queryForObject("select failure_message from analyses where analysis_id = ?", String.class, id))
 				.isNotBlank();
 	}
@@ -383,6 +387,56 @@ class AnalysisWorkerIntegrationTest {
 				.andExpect(jsonPath("$.data.documents[0].fileType").value("PDF"))
 				.andExpect(jsonPath("$.data.documents[0].bucket").doesNotExist())
 				.andExpect(jsonPath("$.data.documents[0].key").doesNotExist());
+	}
+
+	@Test
+	void storesEvaluatedEvidenceFromThePinnedVersionAndReturnsItThroughTheApi() throws Exception {
+		long scholarship = addScholarship("worker-evidence", "READY");
+		long document = addDocument(scholarship, 1, "공고 원본.pdf", OriginalFileType.PDF, "e");
+		setSourceText(scholarship, "<p>3학년&nbsp; 학생</p><p>추천서를 제출해야 합니다.</p>");
+		addCondition(scholarship, 1, "grade", "EQ", "3", "3학년 학생", true);
+		var missingGrade = addCondition(scholarship, 1, "grade", "GTE", "4", "4학년 이상", true);
+		addCondition(scholarship, 1, "other", "TEXT", null, "추천서를 제출해야 합니다.", true);
+		jdbc.update("""
+				update scholarship_conditions set source_document_id = ?, source_page = 2, source_section = '지원 자격'
+				where scholarship_id = ? and version = 1 and condition_id = ?
+				""", document, scholarship, missingGrade);
+		long partial = addScholarship("worker-partial-evidence", "READY");
+		setSourceText(partial, "3학년 학생");
+		addCondition(partial, 1, "grade", "EQ", "3", "3학년 학생", true);
+		addCondition(partial, 1, "other", "TEXT", null, "본문에 없는 인용", true);
+		long id = startAnalysis();
+		addVersion(scholarship, 2);
+		addCondition(scholarship, 2, "grade", "GTE", "5", "새 공고 조건", true);
+		assertThat(worker.runNext()).isTrue();
+		assertThat(worker.runNext()).isFalse();
+
+		var bearer = authorization(userId, UserRole.USER);
+		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.scholarshipVersion").value(1))
+				.andExpect(jsonPath("$.data.evidenceStatus").value("AVAILABLE"))
+				.andExpect(jsonPath("$.data.items[*].quote",
+						containsInAnyOrder("3학년 학생", "4학년 이상", "추천서를 제출해야 합니다.")))
+				.andExpect(jsonPath("$.data.items[*].explanation", containsInAnyOrder(
+						"저장된 학생 정보가 공고의 조건을 충족합니다.",
+						"저장된 학생 정보가 공고의 조건을 충족하지 않습니다.",
+						"공고 원문에서 조건을 직접 확인해 주세요.")))
+				.andExpect(jsonPath("$.data.items[?(@.conditionId == '%s')].documentId".formatted(missingGrade),
+						contains(Long.toString(document))))
+				.andExpect(jsonPath("$.data.items[?(@.conditionId == '%s')].page".formatted(missingGrade), contains(2)))
+				.andExpect(jsonPath("$.data.items[?(@.conditionId == '%s')].section".formatted(missingGrade),
+						contains("지원 자격")));
+		mockMvc.perform(get(evidenceUrl(id, partial)).header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.evidenceStatus").value("PARTIAL"))
+				.andExpect(jsonPath("$.data.message").isNotEmpty())
+				.andExpect(jsonPath("$.data.items[*].quote", contains("3학년 학생")));
+	}
+
+	private void setSourceText(long scholarship, String text) {
+		jdbc.update("update scholarship_versions set source_text = ? where scholarship_id = ? and version = 1",
+				text, scholarship);
 	}
 
 	@Test
