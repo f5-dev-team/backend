@@ -30,3 +30,7 @@ spring:
   jpa:
     hibernate:
       ddl-auto: none
+
+app:
+  logging:
+    environment: ${APP_ENVIRONMENT:production}
