@@ -86,7 +86,10 @@ class AnalysisExecution {
 			EvidenceStatus evidenceStatus = EvidenceStatus.UNAVAILABLE;
 			if (!sources.isEmpty()) {
 				evidence.saveAll(sources);
-				evidenceStatus = requirementsComplete && sources.size() == requirements.size()
+				// A document ID identifies the attachment, but its extracted text is not available here.
+				boolean allQuotesVerified = sources.size() == requirements.size()
+						&& sources.stream().allMatch(source -> source.getDocumentId() == null);
+				evidenceStatus = requirementsComplete && allQuotesVerified
 						? EvidenceStatus.AVAILABLE : EvidenceStatus.PARTIAL;
 			}
 			String periodMessage = result.period() == ApplicationPeriodStatus.UNKNOWN ? "공고에서 신청 기간을 확인해 주세요." : null;
@@ -107,13 +110,15 @@ class AnalysisExecution {
 		return evaluated.stream()
 				.filter(entry -> {
 					String quote = normalize(entry.source().getSourceQuote());
-					return entry.source().getSourceDocumentId() != null || (!quote.isEmpty() && body.contains(quote));
+					return !quote.isEmpty() && (entry.source().getSourceDocumentId() != null || body.contains(quote));
 				})
 				.map(entry -> {
 					var source = entry.source();
 					Long documentId = source.getSourceDocumentId();
+					String explanation = documentId == null ? entry.explanation()
+							: entry.explanation() + " 첨부파일의 인용 문장은 원문에서 직접 확인해 주세요.";
 					return new AnalysisEvidence(id.analysisId(), id.scholarshipId(), target.getVersion(), source.getConditionId(),
-							documentId, source.getSourceQuote(), entry.explanation(),
+							documentId, source.getSourceQuote(), explanation,
 							documentId == null ? null : source.getSourcePage(), source.getSourceSection(), target.getSourceUrl());
 				})
 				.toList();

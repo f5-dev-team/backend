@@ -393,7 +393,8 @@ class AnalysisWorkerIntegrationTest {
 	void storesEvaluatedEvidenceFromThePinnedVersionAndReturnsItThroughTheApi() throws Exception {
 		long scholarship = addScholarship("worker-evidence", "READY");
 		long document = addDocument(scholarship, 1, "공고 원본.pdf", OriginalFileType.PDF, "e");
-		setSourceText(scholarship, "<p>3학년&nbsp; 학생</p><p>추천서를 제출해야 합니다.</p>");
+		// A matching line in the announcement body does not verify the quote attributed to its attachment.
+		setSourceText(scholarship, "<p>3학년&nbsp; 학생</p><p>추천서를 제출해야 합니다.</p><p>4학년 이상</p>");
 		addCondition(scholarship, 1, "grade", "EQ", "3", "3학년 학생", true);
 		var missingGrade = addCondition(scholarship, 1, "grade", "GTE", "4", "4학년 이상", true);
 		addCondition(scholarship, 1, "other", "TEXT", null, "추천서를 제출해야 합니다.", true);
@@ -405,6 +406,9 @@ class AnalysisWorkerIntegrationTest {
 		setSourceText(partial, "3학년 학생");
 		addCondition(partial, 1, "grade", "EQ", "3", "3학년 학생", true);
 		addCondition(partial, 1, "other", "TEXT", null, "본문에 없는 인용", true);
+		long bodyOnly = addScholarship("worker-verified-body-evidence", "READY");
+		setSourceText(bodyOnly, "<p>3학년&nbsp; 학생</p>");
+		addCondition(bodyOnly, 1, "grade", "EQ", "3", "3학년 학생", true);
 		long id = startAnalysis();
 		addVersion(scholarship, 2);
 		addCondition(scholarship, 2, "grade", "GTE", "5", "새 공고 조건", true);
@@ -415,12 +419,13 @@ class AnalysisWorkerIntegrationTest {
 		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", bearer))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.scholarshipVersion").value(1))
-				.andExpect(jsonPath("$.data.evidenceStatus").value("AVAILABLE"))
+				.andExpect(jsonPath("$.data.evidenceStatus").value("PARTIAL"))
+				.andExpect(jsonPath("$.data.message").isNotEmpty())
 				.andExpect(jsonPath("$.data.items[*].quote",
 						containsInAnyOrder("3학년 학생", "4학년 이상", "추천서를 제출해야 합니다.")))
 				.andExpect(jsonPath("$.data.items[*].explanation", containsInAnyOrder(
 						"저장된 학생 정보가 공고의 조건을 충족합니다.",
-						"저장된 학생 정보가 공고의 조건을 충족하지 않습니다.",
+						"저장된 학생 정보가 공고의 조건을 충족하지 않습니다. 첨부파일의 인용 문장은 원문에서 직접 확인해 주세요.",
 						"공고 원문에서 조건을 직접 확인해 주세요.")))
 				.andExpect(jsonPath("$.data.items[?(@.conditionId == '%s')].documentId".formatted(missingGrade),
 						contains(Long.toString(document))))
@@ -431,6 +436,11 @@ class AnalysisWorkerIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.evidenceStatus").value("PARTIAL"))
 				.andExpect(jsonPath("$.data.message").isNotEmpty())
+				.andExpect(jsonPath("$.data.items[*].quote", contains("3학년 학생")));
+		mockMvc.perform(get(evidenceUrl(id, bodyOnly)).header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.evidenceStatus").value("AVAILABLE"))
+				.andExpect(jsonPath("$.data.message").value(nullValue()))
 				.andExpect(jsonPath("$.data.items[*].quote", contains("3학년 학생")));
 	}
 
