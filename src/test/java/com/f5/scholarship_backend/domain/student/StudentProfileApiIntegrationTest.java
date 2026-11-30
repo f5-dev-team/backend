@@ -1,6 +1,9 @@
 package com.f5.scholarship_backend.domain.student;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import com.f5.scholarship_backend.domain.user.entity.User;
@@ -47,6 +50,8 @@ class StudentProfileApiIntegrationTest {
 	private PasswordEncoder passwordEncoder;
 	@Autowired
 	private JwtTokenProvider tokenProvider;
+	@Autowired
+	private Clock clock;
 
 	private final List<Long> createdUserIds = new ArrayList<>();
 
@@ -145,6 +150,40 @@ class StudentProfileApiIntegrationTest {
 	}
 
 	@Test
+	void validatesDepartmentIncomeBirthDateAndResidenceBoundaries() throws Exception {
+		AuthenticatedUser user = registerAndLogin("validation");
+
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(profile("CS", 750, 4, 2026, "TEN_BRACKETS", "10",
+								"2004-06-01", "41", "41130")))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.data.grade").value(4));
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(profile("CS", 750, 4, 2027, "FIVE_GROUPS", "마",
+								"2004-06-01", "41", "41130")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.incomeAssessment.year").value(2027));
+
+		assertProfileValidationError(user, profile("CS", 750, 5, 2026, "TEN_BRACKETS", "4",
+				"2004-06-01", "41", "41130"));
+		assertProfileValidationError(user, profile("BIO", 750, 3, 2026, "TEN_BRACKETS", "4",
+				"2004-06-01", "41", "41130"));
+		assertProfileValidationError(user, profile("CS", 750, 3, 2026, "FIVE_GROUPS", "가",
+				"2004-06-01", "41", "41130"));
+		assertProfileValidationError(user, profile("CS", 750, 3, 2027, "TEN_BRACKETS", "4",
+				"2004-06-01", "41", "41130"));
+		String futureBirthDate = LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul"))).plusDays(1).toString();
+		assertProfileValidationError(user, profile("CS", 750, 3, 2026, "TEN_BRACKETS", "4",
+				futureBirthDate, "41", "41130"));
+		assertProfileValidationError(user, profile("CS", 750, 3, 2026, "TEN_BRACKETS", "4",
+				"2004-06-01", "99", "41130"));
+		assertProfileValidationError(user, profile("CS", 750, 3, 2026, "TEN_BRACKETS", "4",
+				"2004-06-01", "41", "41999"));
+	}
+
+	@Test
 	void openApiDocumentsProblemDetailsForMemberAuthAndProfileErrors() throws Exception {
 		String openApi = mockMvc.perform(get("/v3/api-docs"))
 				.andExpect(status().isOk())
@@ -228,15 +267,29 @@ class StudentProfileApiIntegrationTest {
 	}
 
 	private String profile(long volunteerMinutes) {
+		return profile("CS", volunteerMinutes, 3, 2026, "TEN_BRACKETS", "4",
+				"2004-06-01", "41", "41130");
+	}
+
+	private String profile(String departmentCode, long volunteerMinutes, int grade, int incomeYear,
+			String incomeScale, String incomeBracket, String birthDate, String sidoCode, String sigunguCode) {
 		return """
-				{"departmentCode":"CS","grade":3,"enrollmentStatus":"ENROLLED",
+				{"departmentCode":"%s","grade":%d,"enrollmentStatus":"ENROLLED",
 				"cumulativeGpa":3.30,"previousSemesterGpa":null,
-				"incomeAssessment":{"status":"CALCULATED","year":2026,"semester":2,
-				"scale":"TEN_BRACKETS","bracket":"4"},
-				"specialEligibility":null,"volunteerMinutes":%d,"birthDate":"2004-06-01",
-				"residence":{"status":"REGISTERED","sidoCode":"41","sigunguCode":"41130"},
+				"incomeAssessment":{"status":"CALCULATED","year":%d,"semester":2,
+				"scale":"%s","bracket":"%s"},
+				"specialEligibility":null,"volunteerMinutes":%d,"birthDate":"%s",
+				"residence":{"status":"REGISTERED","sidoCode":"%s","sigunguCode":"%s"},
 				"gender":null}
-				""".formatted(volunteerMinutes);
+				""".formatted(departmentCode, grade, incomeYear, incomeScale, incomeBracket,
+				volunteerMinutes, birthDate, sidoCode, sigunguCode);
+	}
+
+	private void assertProfileValidationError(AuthenticatedUser user, String body) throws Exception {
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 	}
 
 	private void assertOperationId(String openApi, String path, String method, String operationId) {
