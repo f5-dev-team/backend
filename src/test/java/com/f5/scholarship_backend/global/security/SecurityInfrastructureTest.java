@@ -229,7 +229,8 @@ class SecurityInfrastructureTest {
 						.header("Authorization", "Bearer " + tokenProvider.createAccessToken("101", UserRole.USER)))
 				.andExpect(header().string("Access-Control-Allow-Origin", ALLOWED_ORIGIN))
 				.andExpect(header().string("Access-Control-Expose-Headers", containsString("X-Request-Id")))
-				.andExpect(header().string("Access-Control-Expose-Headers", containsString("Location")));
+				.andExpect(header().string("Access-Control-Expose-Headers", containsString("Location")))
+				.andExpect(header().string("Access-Control-Expose-Headers", containsString("Retry-After")));
 	}
 
 	private void assertUnauthorized(ResultActions result) throws Exception {

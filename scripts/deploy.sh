@@ -46,6 +46,21 @@ else
     exit 1
 fi
 
+REQUIRED_PROD_ENV_VARS=(DB_URL DB_USERNAME DB_PASSWORD JWT_SECRET CORS_ALLOWED_ORIGINS)
+MISSING_PROD_ENV_VARS=()
+for env_var in "${REQUIRED_PROD_ENV_VARS[@]}"; do
+    env_value="${!env_var-}"
+    if [ -z "${env_value//[[:space:]]/}" ]; then
+        MISSING_PROD_ENV_VARS+=("$env_var")
+    fi
+done
+
+if [ "${#MISSING_PROD_ENV_VARS[@]}" -gt 0 ]; then
+    echo "> Error: 필수 prod 환경변수가 비어 있거나 누락되었습니다: ${MISSING_PROD_ENV_VARS[*]}"
+    echo "> .env 파일을 확인한 뒤 다시 배포해 주세요."
+    exit 1
+fi
+
 is_port_8080_free() {
     if ( : > /dev/tcp/127.0.0.1/8080 ) 2>/dev/null; then
         return 1
