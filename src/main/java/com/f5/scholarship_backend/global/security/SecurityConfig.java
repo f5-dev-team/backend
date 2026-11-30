@@ -2,6 +2,7 @@ package com.f5.scholarship_backend.global.security;
 
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,7 +27,7 @@ public class SecurityConfig {
 		configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
 		configuration.setAllowedHeaders(List.of(
 				"Authorization", "Content-Type", "Accept", "X-Request-Id"));
-		configuration.setExposedHeaders(List.of("X-Request-Id", "Location", "WWW-Authenticate"));
+		configuration.setExposedHeaders(List.of("X-Request-Id", "Location", "Retry-After", "WWW-Authenticate"));
 		configuration.setAllowCredentials(false);
 
 		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
@@ -44,7 +45,9 @@ public class SecurityConfig {
 			JwtTokenProvider tokenProvider,
 			JwtAuthenticationEntryPoint authenticationEntryPoint,
 			JwtAccessDeniedHandler accessDeniedHandler,
-			CorsConfigurationSource corsConfigurationSource) throws Exception {
+			CorsConfigurationSource corsConfigurationSource,
+			@Value("${springdoc.api-docs.enabled:true}") boolean apiDocsEnabled,
+			@Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerUiEnabled) throws Exception {
 		http
 				.csrf(csrf -> csrf.disable())
 				.cors(cors -> cors.configurationSource(corsConfigurationSource))
@@ -54,17 +57,26 @@ public class SecurityConfig {
 				.exceptionHandling(exceptions -> exceptions
 						.authenticationEntryPoint(authenticationEntryPoint)
 						.accessDeniedHandler(accessDeniedHandler))
-				.authorizeHttpRequests(authorize -> authorize
-						.requestMatchers(HttpMethod.POST, "/api/v1/users", "/api/v1/sessions",
-								"/api/v1/admin/sessions").permitAll()
-						.requestMatchers(HttpMethod.GET, "/api/v1/users/email-availability").permitAll()
-						.requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**",
-								"/v3/api-docs.yaml").permitAll()
-						.requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
-						.requestMatchers("/actuator/**").denyAll()
-						.requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
-						.requestMatchers("/api/v1/**").hasRole("USER")
-						.anyRequest().permitAll())
+				.authorizeHttpRequests(authorize -> {
+					authorize.requestMatchers(HttpMethod.POST, "/api/v1/users", "/api/v1/sessions",
+									"/api/v1/admin/sessions").permitAll()
+							.requestMatchers(HttpMethod.GET, "/api/v1/users/email-availability").permitAll();
+					if (swaggerUiEnabled) {
+						authorize.requestMatchers("/swagger-ui/**", "/swagger-ui.html").permitAll();
+					} else {
+						authorize.requestMatchers("/swagger-ui/**", "/swagger-ui.html").denyAll();
+					}
+					if (apiDocsEnabled) {
+						authorize.requestMatchers("/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
+					} else {
+						authorize.requestMatchers("/v3/api-docs/**", "/v3/api-docs.yaml").denyAll();
+					}
+					authorize.requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+							.requestMatchers("/actuator/**").denyAll()
+							.requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
+							.requestMatchers("/api/v1/**").hasRole("USER")
+							.anyRequest().permitAll();
+				})
 				.addFilterBefore(new JwtAuthenticationFilter(tokenProvider),
 						UsernamePasswordAuthenticationFilter.class);
 		return http.build();
