@@ -28,6 +28,7 @@ class ProdCorsPropertiesValidatorTest {
 				.withInitializer(new ConfigDataApplicationContextInitializer())
 				.withPropertyValues(
 						"spring.profiles.active=prod",
+						"CORS_ALLOWED_ORIGINS=",
 						"JWT_SECRET=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 						"JWT_ACCESS_TOKEN_EXPIRATION_SECONDS=3600",
 						"DB_URL=jdbc:h2:mem:prodCorsMissingOrigin;DB_CLOSE_DELAY=-1",
