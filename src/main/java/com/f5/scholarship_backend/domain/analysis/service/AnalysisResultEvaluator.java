@@ -4,8 +4,10 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,6 +34,10 @@ class AnalysisResultEvaluator {
 	private static final String DECIMAL = "[0-9]+(?:\\.[0-9]+)?";
 	private static final String AGE = "age";
 	private static final String DEPARTMENT = "department";
+	private static final Pattern SIMPLE_DEPARTMENT_TARGET = Pattern.compile(
+			"(?U)\\s*(?:(?:지원\\s*대상(?:\\s*학과)?|대상\\s*학과|학과)\\s*[:：]\\s*)?"
+			+ "(?<names>.+?)(?:\\s*(?:소속\\s*)?(?:재학생|학생))?\\s*[.。]?\\s*");
+	private static final Pattern DEPARTMENT_ALTERNATIVES = Pattern.compile("(?U)\\s*[,，·ㆍ/]\\s*|\\s+(?:또는|혹은)\\s+");
 	private static final String VOLUNTEER_HOURS = "volunteerHours";
 	private static final BigDecimal MINUTES_PER_HOUR = BigDecimal.valueOf(60);
 	private static final BigInteger THREE = BigInteger.valueOf(3);
@@ -186,13 +192,18 @@ class AnalysisResultEvaluator {
 		if (options.isEmpty()) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
-		var codes = new ArrayList<String>(options.size());
+		var codes = new HashSet<String>();
 		for (var option : options) {
 			var code = option.isString() ? profileProperties.resolveDepartmentCode(option.asString()) : Optional.<String>empty();
 			if (code.isEmpty()) {
 				return review(condition, ConditionReason.UNSUPPORTED_RULE);
 			}
 			codes.add(code.orElseThrow());
+		}
+		String source = condition.getSourceQuote();
+		String text = source == null || source.isBlank() ? condition.getDescription() : source;
+		if (!confirmsSimpleDepartmentTarget(text, codes)) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
 		if (actual.isMissingNode() || actual.isNull()) {
 			return review(condition, ConditionReason.PROFILE_VALUE_MISSING);
@@ -201,6 +212,23 @@ class AnalysisResultEvaluator {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
 		return exactMatch(condition, codes.contains(actual.asString()));
+	}
+
+	// Checking the whole statement prevents an extracted name from hiding an exception or another condition.
+	private boolean confirmsSimpleDepartmentTarget(String text, Set<String> expectedCodes) {
+		var target = SIMPLE_DEPARTMENT_TARGET.matcher(text);
+		if (!target.matches()) {
+			return false;
+		}
+		var codes = new HashSet<String>();
+		for (String name : DEPARTMENT_ALTERNATIVES.split(target.group("names"), -1)) {
+			var code = profileProperties.resolveDepartmentCode(name);
+			if (code.isEmpty()) {
+				return false;
+			}
+			codes.add(code.orElseThrow());
+		}
+		return codes.equals(expectedCodes);
 	}
 
 	private static List<JsonNode> exactOptions(String operator, JsonNode expected) {

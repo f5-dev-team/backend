@@ -39,10 +39,12 @@ class DepartmentMatchingTest {
 			""")
 	void evaluatesOnlyUnambiguousDepartmentConditions(String actual, String operator, String expected,
 			EligibilityStatus status, ConditionReason reason) {
-		var condition = new ScholarshipCondition(1, 1, "department", operator, expected, "대상 학과", true,
-				null, null, null, null, null);
-		var result = evaluator.evaluate(json.readTree("{\"departmentCode\":" + actual + "}"),
-				List.of(condition), true, Instant.EPOCH, null, null, ignored -> false);
+		var value = json.readTree(expected);
+		String description = value.isArray()
+				? value.valueStream().map(node -> node.isString() ? node.asString().strip() : node.toString())
+						.collect(java.util.stream.Collectors.joining(", "))
+				: value.isString() ? value.asString().strip() : "대상 학과";
+		var result = evaluate(actual, operator, expected, description, null);
 
 		assertThat(result.status()).isEqualTo(status);
 		if (status == EligibilityStatus.NEEDS_REVIEW) {
@@ -53,5 +55,37 @@ class DepartmentMatchingTest {
 				assertThat(detail.actualValue()).isEqualTo(json.readTree(actual));
 			});
 		}
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			"CS" | EQ | "CS" | 컴퓨터공학과 제외 | NEEDS_REVIEW
+			"EE" | EQ | "CS" | 컴퓨터공학과 제외 | NEEDS_REVIEW
+			null | EQ | "CS" | 컴퓨터공학과 3학년 이상 | NEEDS_REVIEW
+			"CS" | EQ | "CS" | 컴퓨터공학과 재학생. 단, 복수전공자는 제외 | NEEDS_REVIEW
+			"CS" | EQ | "CS" | 컴퓨터공학과 또는 전자공학과 | NEEDS_REVIEW
+			"CS" | IN | ["CS","EE"] | 컴퓨터공학과 또는 전자공학과 중 지도교수 추천자 | NEEDS_REVIEW
+			"CS" | IN | ["CS","EE"] | 지원 대상: 컴퓨터공학과 또는 전자공학과 재학생 | ELIGIBLE
+			"CS" | EQ | "CS" | 컴퓨터공학과 소속 학생 | ELIGIBLE
+			""")
+	void verifiesTheFullSourceTextBeforeComparing(String actual, String operator, String expected, String quote,
+			EligibilityStatus status) {
+		var result = evaluate(actual, operator, expected, "컴퓨터공학과", quote);
+
+		assertThat(result.status()).isEqualTo(status);
+		assertThat(evaluate(actual, operator, expected, quote, null).status()).isEqualTo(status);
+		if (status == EligibilityStatus.NEEDS_REVIEW) {
+			assertThat(result.unresolved()).singleElement()
+					.satisfies(detail -> assertThat(detail.reasonCode()).isEqualTo(ConditionReason.UNSUPPORTED_RULE));
+			assertThat(result.unmet()).isEmpty();
+		}
+	}
+
+	private AnalysisResultEvaluator.Result evaluate(String actual, String operator, String expected,
+			String description, String sourceQuote) {
+		var condition = new ScholarshipCondition(1, 1, "department", operator, expected, description, true,
+				sourceQuote, null, null, null, null);
+		return evaluator.evaluate(json.readTree("{\"departmentCode\":" + actual + "}"),
+				List.of(condition), true, Instant.EPOCH, null, null, ignored -> false);
 	}
 }
