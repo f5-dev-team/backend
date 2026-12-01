@@ -224,6 +224,12 @@ class AdminScholarshipApiIntegrationTest {
 				""").andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(3))
 				.andExpect(jsonPath("$.data.requirements").isEmpty());
 		assertThat(versions.findById(new ScholarshipVersion.Key(id, 3)).orElseThrow().getRequirementsComplete()).isFalse();
+
+		update(id, admin, """
+				{"version":3,"requirements":[{"field":"grade","operator":"GTE","expectedValue":3,
+				 "description":"3학년 이상","required":true,"sourceQuote":null}]}
+				""").andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(4));
+		assertThat(versions.findById(new ScholarshipVersion.Key(id, 4)).orElseThrow().getRequirementsComplete()).isTrue();
 	}
 
 	@Test
@@ -260,6 +266,58 @@ class AdminScholarshipApiIntegrationTest {
 		}
 		mvc.perform(get(ROOT + "/" + id).header("Authorization", admin)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.version").value(1)).andExpect(jsonPath("$.data.title").value("공고 제목"));
+	}
+
+	@Test
+	void preservesUnrecordedCompletenessWhenConditionsAreOmitted() throws Exception {
+		long id = create("unrecorded", "기존 공고", "PENDING");
+		var editor = users.save(User.create("unrecorded-admin@example.test", "hash", UserRole.ADMIN, "관리자", COLLECTED, false));
+		String admin = "Bearer " + tokens.createAccessToken(editor.getId().toString(), UserRole.ADMIN);
+
+		update(id, admin, """
+				{"version":1,"title":"수정 공고"}
+				""").andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(2))
+				.andExpect(jsonPath("$.data.processingStatus").value("PENDING"));
+		assertThat(versions.findById(new ScholarshipVersion.Key(id, 2)).orElseThrow().getRequirementsComplete()).isNull();
+
+		update(id, admin, """
+				{"version":2,"requirements":[]}
+				""").andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(3));
+		assertThat(versions.findById(new ScholarshipVersion.Key(id, 3)).orElseThrow().getRequirementsComplete()).isFalse();
+	}
+
+	@Test
+	void matchesConditionsWithoutIdsOnceAfterReservingExplicitIds() throws Exception {
+		long id = create("patch-without-ids", "기존 공고", "READY");
+		var first = condition(id, 1, "기존 조건", "2");
+		var second = condition(id, 1, "다른 조건", "3");
+		var editor = users.save(User.create("matching-admin@example.test", "hash", UserRole.ADMIN, "관리자", COLLECTED, false));
+		String admin = "Bearer " + tokens.createAccessToken(editor.getId().toString(), UserRole.ADMIN);
+		String firstWithoutId = """
+				{"field":"grade","operator":"GTE","expectedValue":2.0,"description":"기존 조건",
+				 "required":true,"sourceQuote":"기존 조건"}
+				""";
+		String secondWithId = """
+				{"conditionId":"%s","field":"grade","operator":"GTE","expectedValue":3,"description":"다른 조건",
+				 "required":true,"sourceQuote":"다른 조건"}
+				""".formatted(second.getConditionId());
+
+		update(id, admin, """
+				{"version":1,"requirements":[%s,%s]}
+				""".formatted(firstWithoutId, secondWithId)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(1));
+		update(id, admin, """
+				{"version":1,"title":"수정 공고","requirements":[%s,%s]}
+				""".formatted(firstWithoutId, secondWithId)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(2));
+		assertThat(conditions.findByScholarshipIdAndVersionOrderByConditionId(id, 2))
+				.extracting(ScholarshipCondition::getConditionId)
+				.containsExactlyInAnyOrder(first.getConditionId(), second.getConditionId());
+
+		update(id, admin, """
+				{"version":2,"requirements":[%s,%s]}
+				""".formatted(firstWithoutId, firstWithoutId)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(3));
 	}
 
 	@Test

@@ -117,22 +117,28 @@ public class AdminScholarshipService {
 
 		int nextVersion = Math.addExact(current.getVersion(), 1);
 		var previous = conditions.findByScholarshipIdAndVersionOrderByConditionId(id, current.getVersion());
-		var revised = patch.requirements() == null
-				? previous.stream().map(condition -> condition.copyTo(nextVersion)).toList()
-				: replaceConditions(id, nextVersion, previous, patch.requirements());
+		var requested = patch.requirements();
+		var revised = requested == null ? previous : replaceConditions(id, nextVersion, previous, requested);
+		boolean sameRequirements = requested == null || sameConditions(previous, revised, requested);
+		Boolean complete = current.getRequirementsComplete();
+		if (requested != null && (requested.isEmpty() || !sameRequirements)) {
+			// An explicit replacement supplies the full set of conditions for this revision.
+			complete = !requested.isEmpty();
+		}
 
 		if (Objects.equals(title, current.getTitle()) && Objects.equals(organization, current.getOrganization())
 				&& Objects.equals(description, current.getDescription()) && Objects.equals(start, current.getApplicationStartAt())
 				&& Objects.equals(end, current.getApplicationEndAt()) && Objects.equals(period, current.getApplicationPeriodText())
-				&& sameConditions(previous, revised)) {
+				&& sameRequirements && Objects.equals(complete, current.getRequirementsComplete())) {
 			return findDetail(scholarshipId);
 		}
 
 		Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-		Boolean complete = revised.isEmpty() ? Boolean.FALSE : current.getRequirementsComplete();
 		versions.saveAndFlush(current.revised(nextVersion, editor, now, title, organization, description,
 				start, end, period, complete));
-		conditions.saveAll(revised);
+		conditions.saveAll(sameRequirements
+				? previous.stream().map(condition -> condition.copyTo(nextVersion)).toList()
+				: revised);
 		documents.saveAll(documents.findDocumentMetadata(id, current.getVersion()).stream()
 				.map(document -> new VersionDocument(id, nextVersion, document.getDocumentId())).toList());
 		if ("PROCESSING".equals(scholarship.getProcessingStatus())) {
@@ -167,22 +173,38 @@ public class AdminScholarshipService {
 		return revised;
 	}
 
-	private boolean sameConditions(List<ScholarshipCondition> previous, List<ScholarshipCondition> revised) {
+	private boolean sameConditions(List<ScholarshipCondition> previous, List<ScholarshipCondition> revised,
+			List<AdminScholarshipUpdateRequest.Requirement> requested) {
 		if (previous.size() != revised.size()) {
 			return false;
 		}
-		var byId = previous.stream().collect(Collectors.toMap(ScholarshipCondition::getConditionId, Function.identity()));
-		for (var condition : revised) {
-			var old = byId.get(condition.getConditionId());
-			if (old == null || !condition.getFieldName().equals(old.getFieldName())
-					|| !condition.getOperator().equals(old.getOperator()) || condition.isRequired() != old.isRequired()
-					|| !condition.getDescription().equals(old.getDescription())
-					|| !Objects.equals(condition.getSourceQuote(), old.getSourceQuote())
-					|| !sameExpectedValue(old.getExpectedValue(), condition.getExpectedValue())) {
+		var unused = previous.stream().collect(Collectors.toMap(ScholarshipCondition::getConditionId, Function.identity()));
+		var withoutIds = new ArrayList<ScholarshipCondition>();
+		for (int i = 0; i < requested.size(); i++) {
+			var condition = revised.get(i);
+			String id = requested.get(i).conditionId();
+			if (id == null) {
+				withoutIds.add(condition);
+			} else if (!sameCondition(unused.remove(id), condition)) {
 				return false;
 			}
 		}
+		for (var condition : withoutIds) {
+			var match = unused.values().stream().filter(old -> sameCondition(old, condition)).findFirst();
+			if (match.isEmpty()) {
+				return false;
+			}
+			unused.remove(match.orElseThrow().getConditionId());
+		}
 		return true;
+	}
+
+	private boolean sameCondition(ScholarshipCondition old, ScholarshipCondition condition) {
+		return old != null && condition.getFieldName().equals(old.getFieldName())
+				&& condition.getOperator().equals(old.getOperator()) && condition.isRequired() == old.isRequired()
+				&& condition.getDescription().equals(old.getDescription())
+				&& Objects.equals(condition.getSourceQuote(), old.getSourceQuote())
+				&& sameExpectedValue(old.getExpectedValue(), condition.getExpectedValue());
 	}
 
 	private boolean sameExpectedValue(String first, String second) {
