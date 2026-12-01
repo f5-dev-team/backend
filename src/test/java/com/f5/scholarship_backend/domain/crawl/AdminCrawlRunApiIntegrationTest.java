@@ -56,6 +56,7 @@ class AdminCrawlRunApiIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(header().string("Cache-Control", "no-store"))
 				.andExpect(jsonPath("$.meta.requestId").isString())
+				.andExpect(jsonPath("$.data.items[0].requestId").value("req-running"))
 				.andExpect(jsonPath("$.data.items[0].crawlRunId").value(Long.toString(running)))
 				.andExpect(jsonPath("$.data.items[0].status").value("RUNNING"))
 				.andExpect(jsonPath("$.data.items[0].finishedAt").value(nullValue()))
@@ -108,6 +109,7 @@ class AdminCrawlRunApiIntegrationTest {
 				.andExpect(jsonPath("$.data.errors[0].code").value("CRAWL_FETCH_FAILED"))
 				.andExpect(jsonPath("$.data.errors[0].sourceUrl").value(nullValue()))
 				.andExpect(jsonPath("$.data.errors[0].occurredAt").value(START.plusSeconds(1).toString()))
+				.andExpect(jsonPath("$.data.requestId").value("req-crawl-trace"))
 				.andExpect(jsonPath("$.data.errors[0].requestId").value("req-crawl-trace"))
 				.andExpect(jsonPath("$.data.errors[1].sourceUrl").value(BOARD_URL + "/second"))
 				.andExpect(jsonPath("$.data.errors[1].message").value("첨부파일 수집을 완료하지 못했습니다."))
@@ -124,7 +126,11 @@ class AdminCrawlRunApiIntegrationTest {
 		var admin = token(UserRole.ADMIN);
 		mvc.perform(get(ROOT + "/" + id).header("Authorization", admin)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.errors").isEmpty()).andExpect(jsonPath("$.data.errorCount").value(0))
-				.andExpect(jsonPath("$.data.errorsTruncated").value(false));
+				.andExpect(jsonPath("$.data.errorsTruncated").value(false))
+				.andExpect(jsonPath("$.data.requestId").value("req-running"))
+				.andExpect(jsonPath("$.meta.requestId").isString())
+				.andExpect(result -> jsonPath("$.meta.requestId")
+						.value(result.getResponse().getHeader("X-Request-Id")).match(result));
 		for (String missing : new String[] {"0", "not-an-id", Long.toString(Long.MAX_VALUE)}) {
 			mvc.perform(get(ROOT + "/" + missing).header("Authorization", admin)).andExpect(status().isNotFound())
 					.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));

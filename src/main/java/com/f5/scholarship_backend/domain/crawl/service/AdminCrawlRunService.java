@@ -56,13 +56,13 @@ public class AdminCrawlRunService {
 						utc(error.getOccurredAt()), run.getRequestId()))
 				.toList();
 		var item = toItem(run);
-		return new CrawlRunDetailResponse(item.crawlRunId(), item.status(), item.startedAt(), item.finishedAt(),
+		return new CrawlRunDetailResponse(item.crawlRunId(), item.requestId(), item.status(), item.startedAt(), item.finishedAt(),
 				item.discoveredCount(), item.collectedCount(), item.skippedCount(), item.failedCount(), run.getSourceUrl(),
 				summaries, errorCount, errorCount > summaries.size());
 	}
 
 	private static Item toItem(CrawlRun run) {
-		return new Item(run.getId().toString(), CrawlRunStatus.valueOf(run.getStatus()), utc(run.getStartedAt()),
+		return new Item(run.getId().toString(), run.getRequestId(), CrawlRunStatus.valueOf(run.getStatus()), utc(run.getStartedAt()),
 				utc(run.getFinishedAt()), run.getDiscoveredCount(), run.getCollectedCount(), run.getSkippedCount(),
 				run.getFailedCount());
 	}

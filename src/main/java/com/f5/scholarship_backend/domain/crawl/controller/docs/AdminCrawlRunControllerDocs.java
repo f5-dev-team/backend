@@ -18,7 +18,7 @@ import org.springframework.http.ResponseEntity;
 @SecurityRequirement(name = "bearerAuth")
 public interface AdminCrawlRunControllerDocs {
 	@Operation(operationId = "getCrawlRuns", summary = "크롤링 실행 이력 조회",
-			description = "크롤링 실행과 공고별 집계를 시작 시각과 실행 ID 내림차순으로 조회합니다.")
+			description = "크롤링 실행과 실행별 집계를 시작 시각과 실행 ID 내림차순으로 조회합니다.")
 	@ApiResponses({
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "실행 이력 조회 성공",
 					useReturnTypeSchema = true),
