@@ -5,6 +5,7 @@ import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,6 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 class AnalysisResultEvaluator {
 	private static final BigDecimal GPA_MAX = new BigDecimal("4.5");
 	private static final String DECIMAL = "[0-9]+(?:\\.[0-9]+)?";
+	private static final String AGE = "age";
 	private static final String VOLUNTEER_HOURS = "volunteerHours";
 	private static final BigDecimal MINUTES_PER_HOUR = BigDecimal.valueOf(60);
 	private static final BigInteger THREE = BigInteger.valueOf(3);
@@ -58,7 +60,7 @@ class AnalysisResultEvaluator {
 	}
 
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
-			Instant startAt, Instant endAt) {
+			Instant startAt, Instant endAt, Predicate<ScholarshipCondition> verifiedBodyQuote) {
 		var evaluations = new ArrayList<ConditionEvaluation>();
 		var evidence = new ArrayList<EvaluatedCondition>();
 		var unmet = new ArrayList<ConditionResult>();
@@ -66,14 +68,17 @@ class AnalysisResultEvaluator {
 		for (var condition : conditions) {
 			JsonNode actual = profile.path(VOLUNTEER_HOURS.equals(condition.getFieldName())
 					? "volunteerMinutes" : condition.getFieldName());
-			var evaluation = evaluateCondition(condition, actual);
-			evaluations.add(evaluation);
-			var detail = evaluation.status() == ConditionStatus.MET ? null : conditionResult(condition, actual, evaluation);
+			var evaluation = AGE.equals(condition.getFieldName())
+					? evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote)
+					: new EvaluatedValue(actual, evaluateCondition(condition, actual));
+			evaluations.add(evaluation.result());
+			var detail = evaluation.result().status() == ConditionStatus.MET ? null
+					: conditionResult(condition, evaluation);
 			if (condition.getSourceQuote() != null && !condition.getSourceQuote().isBlank()) {
 				String explanation = detail == null ? "저장된 학생 정보가 공고의 조건을 충족합니다." : detail.message();
 				evidence.add(new EvaluatedCondition(condition, explanation));
 			}
-			switch (evaluation.status()) {
+			switch (evaluation.result().status()) {
 				case MET -> { }
 				case NOT_MET -> unmet.add(detail);
 				case NEEDS_REVIEW -> unresolved.add(detail);
@@ -87,6 +92,31 @@ class AnalysisResultEvaluator {
 		}
 		return new Result(finalResult.status(), periodAt(acceptedAt, startAt, endAt),
 				List.of(summary(finalResult.status())), unmet, unresolved, evidence);
+	}
+
+	private EvaluatedValue evaluateAge(ScholarshipCondition condition, JsonNode birthDate,
+			Predicate<ScholarshipCondition> verifiedBodyQuote) {
+		var unknownAge = json.getNodeFactory().nullNode();
+		if (!verifiedBodyQuote.test(condition)) {
+			return new EvaluatedValue(unknownAge, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		var expected = condition.getExpectedValue() == null ? unknownAge : json.readTree(condition.getExpectedValue());
+		var rule = expected.isNumber()
+				? AgeRule.fromQuote(condition.getSourceQuote(), condition.getOperator(), expected.decimalValue())
+				: Optional.<AgeRule>empty();
+		if (rule.isEmpty()) {
+			return new EvaluatedValue(unknownAge, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		var ageRule = rule.orElseThrow();
+		var calculation = ageRule.ageAt(birthDate.isString() ? birthDate.asString() : null);
+		if (calculation.referenceBeforeBirth()) {
+			return new EvaluatedValue(unknownAge, review(condition, ConditionReason.UNSUPPORTED_RULE),
+					"공고의 나이 기준 시점이 출생일보다 이전입니다. 공고의 기준을 확인해 주세요.");
+		}
+		Integer age = calculation.age();
+		var comparison = matcher.match(age == null ? null : BigDecimal.valueOf(age), ageRule.operator(), ageRule.threshold());
+		return new EvaluatedValue(age == null ? unknownAge : json.getNodeFactory().numberNode(age.intValue()),
+				ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), comparison));
 	}
 
 	private ConditionEvaluation evaluateCondition(ScholarshipCondition condition, JsonNode actual) {
@@ -238,16 +268,22 @@ class AnalysisResultEvaluator {
 		return false;
 	}
 
-	private ConditionResult conditionResult(ScholarshipCondition condition, JsonNode actual,
-			ConditionEvaluation evaluation) {
+	private ConditionResult conditionResult(ScholarshipCondition condition, EvaluatedValue evaluated) {
+		var actual = evaluated.actual();
+		var evaluation = evaluated.result();
 		String field = condition.getFieldName();
 		if (VOLUNTEER_HOURS.equals(field)) {
 			return volunteerConditionResult(condition, actual, evaluation);
 		}
 		JsonNode actualValue = actual.isNumber() || actual.isString() ? actual : null;
-		String unit = evaluation.gap() == null ? null : "grade".equals(field) ? "학년" : "학점";
+		String unit = evaluation.gap() == null ? null : switch (field) {
+			case AGE -> "세";
+			case "grade" -> "학년";
+			default -> "학점";
+		};
+		String message = evaluated.message() == null ? conditionMessage(evaluation.reason()) : evaluated.message();
 		return new ConditionResult(condition.getConditionId(), field, condition.isRequired(), actualValue,
-				condition.getDescription(), evaluation.gap(), unit, evaluation.reason(), conditionMessage(evaluation.reason()));
+				condition.getDescription(), evaluation.gap(), unit, evaluation.reason(), message);
 	}
 
 	private ConditionResult volunteerConditionResult(ScholarshipCondition condition, JsonNode actual,
@@ -307,6 +343,12 @@ class AnalysisResultEvaluator {
 
 	record Result(EligibilityStatus status, ApplicationPeriodStatus period, List<String> reasons,
 			List<ConditionResult> unmet, List<ConditionResult> unresolved, List<EvaluatedCondition> evidence) { }
+
+	private record EvaluatedValue(JsonNode actual, ConditionEvaluation result, String message) {
+		private EvaluatedValue(JsonNode actual, ConditionEvaluation result) {
+			this(actual, result, null);
+		}
+	}
 
 	record EvaluatedCondition(ScholarshipCondition source, String explanation) { }
 

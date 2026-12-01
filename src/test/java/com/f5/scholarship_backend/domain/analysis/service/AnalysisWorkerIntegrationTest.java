@@ -303,6 +303,98 @@ class AnalysisWorkerIntegrationTest {
 		return scholarship;
 	}
 
+	@Test
+	void comparesCompletedYearsAndCalendarYearAgeOnlyFromAnExplicitReference() {
+		long before = addAgeCondition("age-before", "GTE", "22", "2026년 5월 31일 기준 만 22세 이상");
+		long birthday = addAgeCondition("age-birthday", "GTE", "22", "만 나이 22세 이상 (2026-06-01 기준)");
+		long after = addAgeCondition("age-after", "GTE", "22", "2026. 6. 2. 기준 만 22세 이상");
+		long calendarYear = addAgeCondition("age-year", "GTE", "22", "2026년 기준 연 나이 22세 이상");
+		long calendarDate = addAgeCondition("age-year-with-date", "LTE", "22", "연나이 22세 이하 (2026-05-31 기준)");
+		long maxMissed = addAgeCondition("age-max-missed", "LTE", "21", "2026-06-02 기준 만 21세 이하");
+		long maxExact = addAgeCondition("age-max-exact", "LTE", "22", "2026-06-02 기준 만 22세 이하");
+		long noDate = addAgeCondition("age-no-date", "GTE", "22", "만 22세 이상");
+		long onlyYear = addAgeCondition("age-no-month-day", "GTE", "22", "2026년 기준 만 22세 이상");
+		long unspecified = addAgeCondition("age-no-method", "GTE", "22", "2026-06-02 기준 22세 이상");
+		long invalidDate = addAgeCondition("age-invalid-date", "GTE", "22", "2026년 2월 30일 기준 만 22세 이상");
+		long wrongThreshold = addAgeCondition("age-threshold-mismatch", "GTE", "22", "2026-06-02 기준 만 21세 이상");
+		long wrongOperator = addAgeCondition("age-operator-mismatch", "GTE", "22", "2026-06-02 기준 만 22세 이하");
+		long incompleteRange = addAgeCondition("age-compound", "GTE", "22", "2026-06-02 기준 만 22세 이상 25세 이하");
+		long beforeBirth = addAgeCondition("age-reference-before-birth", "GTE", "22", "2003-01-01 기준 만 22세 이상");
+		long beforeBirthInSameYear = addAgeCondition("age-reference-before-birth-same-year", "LTE", "22",
+				"2004-05-31 기준 연 나이 22세 이하");
+		long id = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+
+		for (long eligible : List.of(birthday, after, calendarYear, calendarDate, maxExact)) {
+			assertThat(queryResult(id, eligible, "eligibility_status")).isEqualTo("ELIGIBLE");
+		}
+		assertThat(queryResult(id, before, "eligibility_status")).isEqualTo("INELIGIBLE");
+		var notYet = json.readTree(queryResult(id, before, "unmet_conditions")).get(0);
+		assertThat(notYet.path("actualValue").asInt()).isEqualTo(21);
+		assertThat(notYet.path("gap").decimalValue()).isEqualByComparingTo("1");
+		assertThat(notYet.path("unit").asString()).isEqualTo("세");
+		assertThat(queryResult(id, maxMissed, "eligibility_status")).isEqualTo("INELIGIBLE");
+		var exceeded = json.readTree(queryResult(id, maxMissed, "unmet_conditions")).get(0);
+		assertThat(exceeded.path("actualValue").asInt()).isEqualTo(22);
+		assertThat(exceeded.path("gap").decimalValue()).isEqualByComparingTo("1");
+		for (long review : List.of(noDate, onlyYear, unspecified, invalidDate, wrongThreshold, wrongOperator, incompleteRange)) {
+			assertThat(queryResult(id, review, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			assertThat(json.readTree(queryResult(id, review, "unresolved_conditions")).get(0).path("reasonCode").asString())
+					.isEqualTo("UNSUPPORTED_RULE");
+		}
+
+		for (long review : List.of(beforeBirth, beforeBirthInSameYear)) {
+			assertThat(queryResult(id, review, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			var inconsistent = json.readTree(queryResult(id, review, "unresolved_conditions")).get(0);
+			assertThat(inconsistent.path("reasonCode").asString()).isEqualTo("UNSUPPORTED_RULE");
+			assertThat(inconsistent.path("message").asString()).contains("나이 기준 시점이 출생일보다 이전");
+			assertThat(inconsistent.path("actualValue").isNull()).isTrue();
+		}
+
+		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"2004-06-01\"", "null"),
+				StudentProfileSaveRequest.class)).profile();
+		long missing = Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(missing, birthday, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		var unresolved = json.readTree(queryResult(missing, birthday, "unresolved_conditions")).get(0);
+		assertThat(unresolved.path("reasonCode").asString()).isEqualTo("PROFILE_VALUE_MISSING");
+		assertThat(unresolved.path("actualValue").isNull()).isTrue();
+	}
+
+	@Test
+	void leavesAgeUnresolvedWhenItsQuoteIsOutsideThePinnedBodyOrCitesAnAttachment() {
+		String quote = "2026년 기준 연 나이 22세 이상";
+		long missingQuote = addScholarship("age-unverified-quote", "READY");
+		setSourceText(missingQuote, "<p>학생 대상 안내</p>");
+		addCondition(missingQuote, 1, "age", "GTE", "22", quote, true);
+		long unverifiedAttachment = addAgeCondition("age-unverified-attachment", "GTE", "22", quote);
+		long document = addDocument(unverifiedAttachment, 1, "자격조건.pdf", OriginalFileType.PDF, "a");
+		jdbc.update("update scholarship_conditions set source_document_id = ? where scholarship_id = ?", document,
+				unverifiedAttachment);
+
+		long id = startAnalysis();
+		addVersion(missingQuote, 2);
+		jdbc.update("update scholarship_versions set source_text = ? where scholarship_id = ? and version = 2", quote,
+				missingQuote);
+		assertThat(worker.runNext()).isTrue();
+
+		for (long target : List.of(missingQuote, unverifiedAttachment)) {
+			assertThat(queryResult(id, target, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			var unresolved = json.readTree(queryResult(id, target, "unresolved_conditions")).get(0);
+			assertThat(unresolved.path("reasonCode").asString()).isEqualTo("UNSUPPORTED_RULE");
+			assertThat(unresolved.path("actualValue").isNull()).isTrue();
+		}
+		assertThat(queryResult(id, missingQuote, "evidence_status")).isEqualTo("UNAVAILABLE");
+		assertThat(queryResult(id, unverifiedAttachment, "evidence_status")).isEqualTo("PARTIAL");
+	}
+
+	private long addAgeCondition(String key, String operator, String threshold, String quote) {
+		long scholarship = addScholarship(key, "READY");
+		setSourceText(scholarship, "<p>" + quote + "</p>");
+		addCondition(scholarship, 1, "age", operator, threshold, quote, true);
+		return scholarship;
+	}
+
 	private record GpaCase(String key, String operator, String threshold, String quote, String expectedStatus) { }
 
 	@Test

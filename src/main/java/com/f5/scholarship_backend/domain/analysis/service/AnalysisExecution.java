@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import com.f5.scholarship_backend.domain.analysis.entity.AnalysisEvidence;
@@ -80,9 +81,12 @@ class AnalysisExecution {
 			var item = target.getItem();
 			var requirements = byScholarship.getOrDefault(item.getId().scholarshipId(), List.of());
 			boolean requirementsComplete = !Boolean.FALSE.equals(target.getRequirementsComplete());
+			String sourceText = target.getSourceText();
+			String body = sourceText == null || requirements.isEmpty() ? "" : normalize(Jsoup.parse(sourceText).text());
+			Predicate<ScholarshipCondition> verifiedBodyQuote = condition -> isVerifiedBodyQuote(condition, body);
 			var result = evaluator.evaluate(profile, requirements, requirementsComplete,
-					job.getCreatedAt(), target.getStartAt(), target.getEndAt());
-			var sources = evidenceFor(target, result.evidence());
+					job.getCreatedAt(), target.getStartAt(), target.getEndAt(), verifiedBodyQuote);
+			var sources = evidenceFor(target, result.evidence(), verifiedBodyQuote);
 			EvidenceStatus evidenceStatus = EvidenceStatus.UNAVAILABLE;
 			if (!sources.isEmpty()) {
 				evidence.saveAll(sources);
@@ -101,17 +105,14 @@ class AnalysisExecution {
 	}
 
 	private static List<AnalysisEvidence> evidenceFor(AnalysisTarget target,
-			List<AnalysisResultEvaluator.EvaluatedCondition> evaluated) {
+			List<AnalysisResultEvaluator.EvaluatedCondition> evaluated, Predicate<ScholarshipCondition> verifiedBodyQuote) {
 		if (evaluated.isEmpty()) {
 			return List.of();
 		}
 		var id = target.getItem().getId();
-		String body = target.getSourceText() == null ? "" : normalize(Jsoup.parse(target.getSourceText()).text());
 		return evaluated.stream()
-				.filter(entry -> {
-					String quote = normalize(entry.source().getSourceQuote());
-					return !quote.isEmpty() && (entry.source().getSourceDocumentId() != null || body.contains(quote));
-				})
+				.filter(entry -> entry.source().getSourceDocumentId() == null
+						? verifiedBodyQuote.test(entry.source()) : !normalize(entry.source().getSourceQuote()).isEmpty())
 				.map(entry -> {
 					var source = entry.source();
 					Long documentId = source.getSourceDocumentId();
@@ -122,6 +123,14 @@ class AnalysisExecution {
 							documentId == null ? null : source.getSourcePage(), source.getSourceSection(), target.getSourceUrl());
 				})
 				.toList();
+	}
+
+	private static boolean isVerifiedBodyQuote(ScholarshipCondition condition, String body) {
+		if (condition.getSourceDocumentId() != null || condition.getSourceQuote() == null) {
+			return false;
+		}
+		String quote = normalize(condition.getSourceQuote());
+		return !quote.isEmpty() && body.contains(quote);
 	}
 
 	private static String normalize(String text) {
