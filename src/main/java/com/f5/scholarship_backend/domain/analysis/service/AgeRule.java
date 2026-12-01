@@ -56,19 +56,24 @@ record AgeRule(NumericOperator operator, BigDecimal threshold, boolean calendarY
 		}
 	}
 
-	Integer ageAt(String birthDate) {
+	AgeCalculation ageAt(String birthDate) {
 		if (birthDate == null) {
-			return null;
+			return new AgeCalculation(null, false);
 		}
 		try {
 			LocalDate birth = LocalDate.parse(birthDate);
-			if (birth.getYear() < 1 || birth.getYear() > referenceYear
-					|| (referenceDate != null && birth.isAfter(referenceDate))) {
-				return null;
+			if (birth.getYear() < 1) {
+				return new AgeCalculation(null, false);
 			}
-			return calendarYearAge ? referenceYear - birth.getYear() : Period.between(birth, referenceDate).getYears();
+			if (birth.getYear() > referenceYear || (referenceDate != null && birth.isAfter(referenceDate))) {
+				return new AgeCalculation(null, true);
+			}
+			int age = calendarYearAge ? referenceYear - birth.getYear() : Period.between(birth, referenceDate).getYears();
+			return new AgeCalculation(age, false);
 		} catch (DateTimeException invalidBirthDate) {
-			return null;
+			return new AgeCalculation(null, false);
 		}
 	}
+
+	record AgeCalculation(Integer age, boolean referenceBeforeBirth) { }
 }

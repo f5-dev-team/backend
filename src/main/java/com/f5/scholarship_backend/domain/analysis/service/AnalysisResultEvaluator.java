@@ -73,7 +73,7 @@ class AnalysisResultEvaluator {
 					: new EvaluatedValue(actual, evaluateCondition(condition, actual));
 			evaluations.add(evaluation.result());
 			var detail = evaluation.result().status() == ConditionStatus.MET ? null
-					: conditionResult(condition, evaluation.actual(), evaluation.result());
+					: conditionResult(condition, evaluation);
 			if (condition.getSourceQuote() != null && !condition.getSourceQuote().isBlank()) {
 				String explanation = detail == null ? "저장된 학생 정보가 공고의 조건을 충족합니다." : detail.message();
 				evidence.add(new EvaluatedCondition(condition, explanation));
@@ -108,7 +108,12 @@ class AnalysisResultEvaluator {
 			return new EvaluatedValue(unknownAge, review(condition, ConditionReason.UNSUPPORTED_RULE));
 		}
 		var ageRule = rule.orElseThrow();
-		Integer age = ageRule.ageAt(birthDate.isString() ? birthDate.asString() : null);
+		var calculation = ageRule.ageAt(birthDate.isString() ? birthDate.asString() : null);
+		if (calculation.referenceBeforeBirth()) {
+			return new EvaluatedValue(unknownAge, review(condition, ConditionReason.UNSUPPORTED_RULE),
+					"공고의 나이 기준 시점이 출생일보다 이전입니다. 공고의 기준을 확인해 주세요.");
+		}
+		Integer age = calculation.age();
 		var comparison = matcher.match(age == null ? null : BigDecimal.valueOf(age), ageRule.operator(), ageRule.threshold());
 		return new EvaluatedValue(age == null ? unknownAge : json.getNodeFactory().numberNode(age.intValue()),
 				ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), comparison));
@@ -263,8 +268,9 @@ class AnalysisResultEvaluator {
 		return false;
 	}
 
-	private ConditionResult conditionResult(ScholarshipCondition condition, JsonNode actual,
-			ConditionEvaluation evaluation) {
+	private ConditionResult conditionResult(ScholarshipCondition condition, EvaluatedValue evaluated) {
+		var actual = evaluated.actual();
+		var evaluation = evaluated.result();
 		String field = condition.getFieldName();
 		if (VOLUNTEER_HOURS.equals(field)) {
 			return volunteerConditionResult(condition, actual, evaluation);
@@ -275,8 +281,9 @@ class AnalysisResultEvaluator {
 			case "grade" -> "학년";
 			default -> "학점";
 		};
+		String message = evaluated.message() == null ? conditionMessage(evaluation.reason()) : evaluated.message();
 		return new ConditionResult(condition.getConditionId(), field, condition.isRequired(), actualValue,
-				condition.getDescription(), evaluation.gap(), unit, evaluation.reason(), conditionMessage(evaluation.reason()));
+				condition.getDescription(), evaluation.gap(), unit, evaluation.reason(), message);
 	}
 
 	private ConditionResult volunteerConditionResult(ScholarshipCondition condition, JsonNode actual,
@@ -337,7 +344,11 @@ class AnalysisResultEvaluator {
 	record Result(EligibilityStatus status, ApplicationPeriodStatus period, List<String> reasons,
 			List<ConditionResult> unmet, List<ConditionResult> unresolved, List<EvaluatedCondition> evidence) { }
 
-	private record EvaluatedValue(JsonNode actual, ConditionEvaluation result) { }
+	private record EvaluatedValue(JsonNode actual, ConditionEvaluation result, String message) {
+		private EvaluatedValue(JsonNode actual, ConditionEvaluation result) {
+			this(actual, result, null);
+		}
+	}
 
 	record EvaluatedCondition(ScholarshipCondition source, String explanation) { }
 

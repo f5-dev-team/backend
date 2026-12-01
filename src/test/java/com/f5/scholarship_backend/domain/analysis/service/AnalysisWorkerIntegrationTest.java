@@ -319,6 +319,9 @@ class AnalysisWorkerIntegrationTest {
 		long wrongThreshold = addAgeCondition("age-threshold-mismatch", "GTE", "22", "2026-06-02 기준 만 21세 이상");
 		long wrongOperator = addAgeCondition("age-operator-mismatch", "GTE", "22", "2026-06-02 기준 만 22세 이하");
 		long incompleteRange = addAgeCondition("age-compound", "GTE", "22", "2026-06-02 기준 만 22세 이상 25세 이하");
+		long beforeBirth = addAgeCondition("age-reference-before-birth", "GTE", "22", "2003-01-01 기준 만 22세 이상");
+		long beforeBirthInSameYear = addAgeCondition("age-reference-before-birth-same-year", "LTE", "22",
+				"2004-05-31 기준 연 나이 22세 이하");
 		long id = startAnalysis();
 		assertThat(worker.runNext()).isTrue();
 
@@ -338,6 +341,14 @@ class AnalysisWorkerIntegrationTest {
 			assertThat(queryResult(id, review, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
 			assertThat(json.readTree(queryResult(id, review, "unresolved_conditions")).get(0).path("reasonCode").asString())
 					.isEqualTo("UNSUPPORTED_RULE");
+		}
+
+		for (long review : List.of(beforeBirth, beforeBirthInSameYear)) {
+			assertThat(queryResult(id, review, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			var inconsistent = json.readTree(queryResult(id, review, "unresolved_conditions")).get(0);
+			assertThat(inconsistent.path("reasonCode").asString()).isEqualTo("UNSUPPORTED_RULE");
+			assertThat(inconsistent.path("message").asString()).contains("나이 기준 시점이 출생일보다 이전");
+			assertThat(inconsistent.path("actualValue").isNull()).isTrue();
 		}
 
 		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"2004-06-01\"", "null"),
