@@ -350,8 +350,36 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(unresolved.path("actualValue").isNull()).isTrue();
 	}
 
+	@Test
+	void leavesAgeUnresolvedWhenItsQuoteIsOutsideThePinnedBodyOrCitesAnAttachment() {
+		String quote = "2026년 기준 연 나이 22세 이상";
+		long missingQuote = addScholarship("age-unverified-quote", "READY");
+		setSourceText(missingQuote, "<p>학생 대상 안내</p>");
+		addCondition(missingQuote, 1, "age", "GTE", "22", quote, true);
+		long unverifiedAttachment = addAgeCondition("age-unverified-attachment", "GTE", "22", quote);
+		long document = addDocument(unverifiedAttachment, 1, "자격조건.pdf", OriginalFileType.PDF, "a");
+		jdbc.update("update scholarship_conditions set source_document_id = ? where scholarship_id = ?", document,
+				unverifiedAttachment);
+
+		long id = startAnalysis();
+		addVersion(missingQuote, 2);
+		jdbc.update("update scholarship_versions set source_text = ? where scholarship_id = ? and version = 2", quote,
+				missingQuote);
+		assertThat(worker.runNext()).isTrue();
+
+		for (long target : List.of(missingQuote, unverifiedAttachment)) {
+			assertThat(queryResult(id, target, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			var unresolved = json.readTree(queryResult(id, target, "unresolved_conditions")).get(0);
+			assertThat(unresolved.path("reasonCode").asString()).isEqualTo("UNSUPPORTED_RULE");
+			assertThat(unresolved.path("actualValue").isNull()).isTrue();
+		}
+		assertThat(queryResult(id, missingQuote, "evidence_status")).isEqualTo("UNAVAILABLE");
+		assertThat(queryResult(id, unverifiedAttachment, "evidence_status")).isEqualTo("PARTIAL");
+	}
+
 	private long addAgeCondition(String key, String operator, String threshold, String quote) {
 		long scholarship = addScholarship(key, "READY");
+		setSourceText(scholarship, "<p>" + quote + "</p>");
 		addCondition(scholarship, 1, "age", operator, threshold, quote, true);
 		return scholarship;
 	}

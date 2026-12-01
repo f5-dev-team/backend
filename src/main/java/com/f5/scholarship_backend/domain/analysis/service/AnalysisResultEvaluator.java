@@ -60,7 +60,7 @@ class AnalysisResultEvaluator {
 	}
 
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
-			Instant startAt, Instant endAt) {
+			Instant startAt, Instant endAt, Predicate<ScholarshipCondition> verifiedBodyQuote) {
 		var evaluations = new ArrayList<ConditionEvaluation>();
 		var evidence = new ArrayList<EvaluatedCondition>();
 		var unmet = new ArrayList<ConditionResult>();
@@ -69,7 +69,8 @@ class AnalysisResultEvaluator {
 			JsonNode actual = profile.path(VOLUNTEER_HOURS.equals(condition.getFieldName())
 					? "volunteerMinutes" : condition.getFieldName());
 			var evaluation = AGE.equals(condition.getFieldName())
-					? evaluateAge(condition, profile.path("birthDate")) : new EvaluatedValue(actual, evaluateCondition(condition, actual));
+					? evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote)
+					: new EvaluatedValue(actual, evaluateCondition(condition, actual));
 			evaluations.add(evaluation.result());
 			var detail = evaluation.result().status() == ConditionStatus.MET ? null
 					: conditionResult(condition, evaluation.actual(), evaluation.result());
@@ -93,8 +94,12 @@ class AnalysisResultEvaluator {
 				List.of(summary(finalResult.status())), unmet, unresolved, evidence);
 	}
 
-	private EvaluatedValue evaluateAge(ScholarshipCondition condition, JsonNode birthDate) {
+	private EvaluatedValue evaluateAge(ScholarshipCondition condition, JsonNode birthDate,
+			Predicate<ScholarshipCondition> verifiedBodyQuote) {
 		var unknownAge = json.getNodeFactory().nullNode();
+		if (!verifiedBodyQuote.test(condition)) {
+			return new EvaluatedValue(unknownAge, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
 		var expected = condition.getExpectedValue() == null ? unknownAge : json.readTree(condition.getExpectedValue());
 		var rule = expected.isNumber()
 				? AgeRule.fromQuote(condition.getSourceQuote(), condition.getOperator(), expected.decimalValue())
