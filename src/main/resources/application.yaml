@@ -17,6 +17,9 @@ spring:
 student-profile:
   department-max-grades:
     CS: ${STUDENT_PROFILE_DEPARTMENT_MAX_GRADES_CS:4}
+  department-aliases:
+    CS:
+      - 컴퓨터공학과
 
 app:
   logging:

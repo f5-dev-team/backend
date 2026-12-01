@@ -34,7 +34,7 @@ class StudentProfileServiceTest {
 		var repository = mock(StudentProfileRepository.class);
 		var users = mock(UserRepository.class);
 		when(repository.lockAccountRole(101L)).thenReturn(Optional.of("USER"));
-		var service = new StudentProfileService(repository, users, new StudentProfileProperties(Map.of()),
+		var service = new StudentProfileService(repository, users, new StudentProfileProperties(Map.of(), Map.of()),
 				new ResidenceCodeCatalog(), Clock.systemUTC());
 		var request = new StudentProfileSaveRequest("UNKNOWN_DEPARTMENT", 3, null, null, null, null,
 				null, null, null, null, null);
