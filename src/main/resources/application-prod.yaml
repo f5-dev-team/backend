@@ -1,3 +1,45 @@
 server:
   port: 8080
-# 추후 EC2 환경에 맞는 DB 설정 등으로 채워넣을 예정
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+
+jwt:
+  secret: ${JWT_SECRET}
+  access-token-expiration-seconds: ${JWT_ACCESS_TOKEN_EXPIRATION_SECONDS}
+
+cors:
+  allowed-origins: "${CORS_ALLOWED_ORIGINS:}"
+
+spring:
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 15s
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+app:
+  logging:
+    environment: ${APP_ENVIRONMENT:production}

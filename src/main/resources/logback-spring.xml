@@ -1,0 +1,74 @@
+<configuration>
+	<statusListener class="com.f5.scholarship_backend.global.logging.LogWriteFailureStatusListener"/>
+	<springProperty scope="context" name="LOG_DIR" source="app.logging.directory" defaultValue="./logs"/>
+	<springProperty scope="context" name="SERVICE" source="app.logging.service" defaultValue="backend"/>
+	<springProperty scope="context" name="INSTANCE_ID_SOURCE" source="app.logging.instance-id" defaultValue="backend-01"/>
+	<define name="INSTANCE_ID" class="com.f5.scholarship_backend.global.logging.SafeInstanceIdPropertyDefiner"/>
+
+	<appender name="FRAMEWORK_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+		<encoder>
+			<charset>UTF-8</charset>
+			<pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+		</encoder>
+	</appender>
+	<root level="INFO">
+		<appender-ref ref="FRAMEWORK_CONSOLE"/>
+	</root>
+
+	<springProfile name="test">
+		<appender name="JSONL_TEST_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+			<encoder>
+				<charset>UTF-8</charset>
+				<pattern>%msg%n</pattern>
+			</encoder>
+		</appender>
+		<logger name="JSONL" level="INFO" additivity="false">
+			<appender-ref ref="JSONL_TEST_CONSOLE"/>
+		</logger>
+	</springProfile>
+
+	<springProfile name="!test">
+		<appender name="ACTIVITY_JSONL" class="ch.qos.logback.core.rolling.RollingFileAppender">
+			<file>${LOG_DIR}/${SERVICE}/${INSTANCE_ID}/activity.jsonl</file>
+			<append>true</append>
+			<immediateFlush>true</immediateFlush>
+			<rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+				<fileNamePattern>${LOG_DIR}/${SERVICE}/${INSTANCE_ID}/activity-%d{yyyy-MM-dd,UTC}.%i.jsonl.gz</fileNamePattern>
+				<maxFileSize>100MB</maxFileSize>
+				<maxHistory>14</maxHistory>
+				<totalSizeCap>300MB</totalSizeCap>
+			</rollingPolicy>
+			<encoder>
+				<charset>UTF-8</charset>
+				<pattern>%msg%n</pattern>
+			</encoder>
+			<filter class="ch.qos.logback.classic.filter.LevelFilter">
+				<level>INFO</level>
+				<onMatch>ACCEPT</onMatch>
+				<onMismatch>DENY</onMismatch>
+			</filter>
+		</appender>
+		<appender name="ERROR_JSONL" class="ch.qos.logback.core.rolling.RollingFileAppender">
+			<file>${LOG_DIR}/${SERVICE}/${INSTANCE_ID}/error.jsonl</file>
+			<append>true</append>
+			<immediateFlush>true</immediateFlush>
+			<rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+				<fileNamePattern>${LOG_DIR}/${SERVICE}/${INSTANCE_ID}/error-%d{yyyy-MM-dd,UTC}.%i.jsonl.gz</fileNamePattern>
+				<maxFileSize>100MB</maxFileSize>
+				<maxHistory>14</maxHistory>
+				<totalSizeCap>300MB</totalSizeCap>
+			</rollingPolicy>
+			<encoder>
+				<charset>UTF-8</charset>
+				<pattern>%msg%n</pattern>
+			</encoder>
+			<filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+				<level>WARN</level>
+			</filter>
+		</appender>
+		<logger name="JSONL" level="INFO" additivity="false">
+			<appender-ref ref="ACTIVITY_JSONL"/>
+			<appender-ref ref="ERROR_JSONL"/>
+		</logger>
+	</springProfile>
+</configuration>

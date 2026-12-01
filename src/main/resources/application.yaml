@@ -3,3 +3,62 @@ spring:
     name: scholarship-backend
   profiles:
     active: local
+  jpa:
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  task:
+    scheduling:
+      pool:
+        size: 2
+
+student-profile:
+  department-max-grades:
+    CS: ${STUDENT_PROFILE_DEPARTMENT_MAX_GRADES_CS:4}
+
+app:
+  logging:
+    service: backend
+    component: api
+    environment: ${APP_ENVIRONMENT:local}
+    instance-id: ${LOG_INSTANCE_ID:backend-01}
+    directory: ${LOG_DIR:./logs}
+
+document-analysis:
+  enabled: ${DOCUMENT_ANALYSIS_ENABLED:false}
+  base-url: ${FASTAPI_DOCUMENT_ANALYSIS_BASE_URL:http://localhost:8000}
+  source-bucket: ${AWS_S3_BUCKET:}
+  poll-delay: 2s
+
+analysis:
+  worker:
+    enabled: ${ANALYSIS_WORKER_ENABLED:true}
+    poll-delay: 1s
+
+crawler:
+  enabled: ${CRAWLER_ENABLED:false}
+  board-url: https://www.gachon.ac.kr/bbs/kor/478/artclList.do
+  cron: '0 0 9,18 * * *'
+  zone: Asia/Seoul
+  days: 90
+  max-pages: 20
+  max-posts: 500
+  interval: 2s
+  connect-timeout: 5s
+  request-timeout: 20s
+  max-html-bytes: 5242880
+  run-timeout: 45m
+  lease-duration: 60m
+# 실제 S3 정보가 없으면 비활성화하며 파일 업로드 성공으로 가장하지 않는다.
+document-storage:
+  enabled: ${DOCUMENT_STORAGE_ENABLED:false}
+  bucket: ${AWS_S3_BUCKET:}
+  region: ${AWS_REGION:}
+  prefix: scholarship-originals
+  max-file-bytes: 20971520
+  max-files: 10
+  max-post-bytes: 104857600
+  download-timeout: 60s
+  access-url-ttl-seconds: ${DOCUMENT_ACCESS_URL_TTL_SECONDS:300}
