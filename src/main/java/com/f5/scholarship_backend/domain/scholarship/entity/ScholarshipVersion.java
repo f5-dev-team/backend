@@ -45,6 +45,20 @@ public class ScholarshipVersion {
 		this.origin = "CRAWLER";
 	}
 
+	public ScholarshipVersion revised(int nextVersion, long editor, Instant now, String title, String organization,
+			String description, Instant start, Instant end, String periodText, Boolean requirementsComplete) {
+		var revision = new ScholarshipVersion(scholarshipId, nextVersion, title, sourceUrl, sourceText, sourceAttachments, now);
+		revision.organization = organization;
+		revision.description = description;
+		revision.applicationStartAt = start;
+		revision.applicationEndAt = end;
+		revision.applicationPeriodText = periodText;
+		revision.changedByUserId = editor;
+		revision.origin = "ADMIN";
+		revision.requirementsComplete = requirementsComplete;
+		return revision;
+	}
+
 	public void recordSourceAttachments(String attachments) {
 		sourceAttachments = attachments;
 	}

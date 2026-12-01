@@ -26,7 +26,7 @@ public interface ScholarshipRepository extends JpaRepository<Scholarship, Long> 
 
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select s from Scholarship s where s.id = :id")
-	Optional<Scholarship> findForDocumentAnalysis(long id);
+	Optional<Scholarship> findByIdForUpdate(long id);
 
 	@Query("""
 			select s.id from Scholarship s
