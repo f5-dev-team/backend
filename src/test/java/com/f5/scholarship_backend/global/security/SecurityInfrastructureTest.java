@@ -120,11 +120,11 @@ class SecurityInfrastructureTest {
 		String token = tokenProvider.createAccessToken("201", UserRole.ADMIN);
 
 		mockMvc.perform(get(PROTECTED_ADMIN_URL).header("Authorization", "Bearer " + token))
-				.andExpect(status().isNotFound())
-				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items").isArray());
 		mockMvc.perform(get(PROTECTED_ADMIN_URL).header("Authorization", "Bearer  " + token))
-				.andExpect(status().isNotFound())
-				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items").isArray());
 	}
 
 	@Test
@@ -198,8 +198,8 @@ class SecurityInfrastructureTest {
 	void adminRolePassesAdminAuthorization() throws Exception {
 		mockMvc.perform(get(PROTECTED_ADMIN_URL)
 						.header("Authorization", "Bearer " + tokenProvider.createAccessToken("201", UserRole.ADMIN)))
-				.andExpect(status().isNotFound())
-				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items").isArray());
 	}
 
 	@Test

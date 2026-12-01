@@ -84,8 +84,8 @@ class SessionApiIntegrationTest {
 		String token = JsonPath.read(result.getResponse().getContentAsString(), "$.data.accessToken");
 		assertThat(tokenProvider.parseToken(token).role()).isEqualTo(UserRole.ADMIN);
 		mockMvc.perform(get("/api/v1/admin/scholarships").header("Authorization", "Bearer " + token))
-				.andExpect(status().isNotFound())
-				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items").isArray());
 	}
 
 	@Test
