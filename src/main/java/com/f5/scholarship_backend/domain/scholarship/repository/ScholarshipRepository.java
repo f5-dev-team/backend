@@ -41,6 +41,33 @@ public interface ScholarshipRepository extends JpaRepository<Scholarship, Long> 
 			""")
 	List<Long> findDocumentAnalysisCandidates(Instant now, Instant cutoff, Pageable limit);
 
+	String ADMIN_LATEST = """
+			from Scholarship s
+			join ScholarshipVersion v on v.scholarshipId = s.id
+			where v.version = (select max(latest.version) from ScholarshipVersion latest where latest.scholarshipId = s.id)
+			    and (:processingStatus is null or s.processingStatus = :processingStatus)
+			    and (:keyword = '' or locate(lower(:keyword), lower(v.title)) > 0 or cast(s.id as string) = :keyword)
+			""";
+
+	@Query("select count(s) " + ADMIN_LATEST)
+	long countForAdmin(String keyword, String processingStatus);
+
+	@Query("""
+			select s.id as scholarshipId, v.title as title, v.sourceUrl as sourceUrl, s.collectedAt as collectedAt,
+			       s.processingStatus as processingStatus, v.applicationEndAt as applicationEndAt, v.version as version
+			""" + ADMIN_LATEST + "order by s.collectedAt desc, s.id desc")
+	List<AdminScholarshipRow> findForAdmin(String keyword, String processingStatus, Pageable pageable);
+
+	interface AdminScholarshipRow {
+		Long getScholarshipId();
+		String getTitle();
+		String getSourceUrl();
+		Instant getCollectedAt();
+		String getProcessingStatus();
+		Instant getApplicationEndAt();
+		int getVersion();
+	}
+
 	interface AnalysisCandidate {
 		Long getScholarshipId();
 		int getVersion();

@@ -9,6 +9,8 @@ public interface ScholarshipConditionRepository extends Repository<ScholarshipCo
 	boolean existsByScholarshipIdAndVersion(long scholarshipId, int version);
 	<S extends ScholarshipCondition> List<S> saveAll(Iterable<S> conditions);
 
+	List<ScholarshipCondition> findByScholarshipIdAndVersionOrderByConditionId(long scholarshipId, int version);
+
 	@Query("""
 			select c from ScholarshipCondition c join AnalysisItem i
 			    on i.scholarshipId = c.scholarshipId and i.scholarshipVersion = c.version
