@@ -48,6 +48,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
@@ -562,8 +563,15 @@ class AnalysisWorkerIntegrationTest {
 		setSourceText(bodyOnly, "<p>3학년&nbsp; 학생</p>");
 		addCondition(bodyOnly, 1, "grade", "EQ", "3", "3학년 학생", true);
 		long id = startAnalysis();
-		addVersion(scholarship, 2);
-		addCondition(scholarship, 2, "grade", "GTE", "5", "새 공고 조건", true);
+		var editor = users.save(User.create("admin-evidence@example.test", "test-hash",
+				UserRole.ADMIN, "관리자", clock.instant(), false));
+		mockMvc.perform(patch("/api/v1/admin/scholarships/" + scholarship)
+						.header("Authorization", authorization(editor.getId().toString(), UserRole.ADMIN))
+						.contentType("application/json").content("""
+								{"version":1,"requirements":[{"field":"grade","operator":"GTE","expectedValue":5,
+								  "description":"새 공고 조건","required":true,"sourceQuote":"새 공고 조건"}]}
+								"""))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(2));
 		assertThat(worker.runNext()).isTrue();
 		assertThat(worker.runNext()).isFalse();
 
@@ -594,6 +602,14 @@ class AnalysisWorkerIntegrationTest {
 				.andExpect(jsonPath("$.data.evidenceStatus").value("AVAILABLE"))
 				.andExpect(jsonPath("$.data.message").value(nullValue()))
 				.andExpect(jsonPath("$.data.items[*].quote", contains("3학년 학생")));
+
+		long newAnalysis = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+		mockMvc.perform(get(evidenceUrl(newAnalysis, scholarship)).header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.scholarshipVersion").value(2))
+				.andExpect(jsonPath("$.data.items").isEmpty());
+		assertThat(queryResult(newAnalysis, scholarship, "eligibility_status")).isEqualTo("INELIGIBLE");
 	}
 
 	private void setSourceText(long scholarship, String text) {
