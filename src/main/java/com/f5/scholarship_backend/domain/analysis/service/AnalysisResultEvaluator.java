@@ -1,6 +1,7 @@
 package com.f5.scholarship_backend.domain.analysis.service;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +28,13 @@ import tools.jackson.databind.json.JsonMapper;
 class AnalysisResultEvaluator {
 	private static final BigDecimal GPA_MAX = new BigDecimal("4.5");
 	private static final String DECIMAL = "[0-9]+(?:\\.[0-9]+)?";
+	private static final String VOLUNTEER_HOURS = "volunteerHours";
+	private static final BigDecimal MINUTES_PER_HOUR = BigDecimal.valueOf(60);
+	private static final BigInteger THREE = BigInteger.valueOf(3);
+	private static final Pattern CUMULATIVE_VOLUNTEER_MINIMUM = Pattern.compile(
+			"(?:(?:누적|총)\\s*봉사(?:\\s*활동)?(?:\\s*시간)?"
+			+ "|봉사(?:\\s*활동)?(?:\\s*시간)?\\s*(?:누적|총))"
+			+ "\\s*(?:(?:은|는|[:：])\\s*)?(" + DECIMAL + ")\\s*시간\\s*이상\\s*[.。]?");
 	private static final Pattern GPA_SCALE = Pattern.compile(
 			"(?<![0-9.])(" + DECIMAL + ")\\s*(?:점\\s*)?(?:만점(?:\\s*기준)?|기준)"
 			+ "|만점\\s*[:：]?\\s*(" + DECIMAL + ")(?![0-9.])");
@@ -56,18 +64,19 @@ class AnalysisResultEvaluator {
 		var unmet = new ArrayList<ConditionResult>();
 		var unresolved = new ArrayList<ConditionResult>();
 		for (var condition : conditions) {
-			JsonNode actual = profile.path(condition.getFieldName());
+			JsonNode actual = profile.path(VOLUNTEER_HOURS.equals(condition.getFieldName())
+					? "volunteerMinutes" : condition.getFieldName());
 			var evaluation = evaluateCondition(condition, actual);
 			evaluations.add(evaluation);
+			var detail = evaluation.status() == ConditionStatus.MET ? null : conditionResult(condition, actual, evaluation);
 			if (condition.getSourceQuote() != null && !condition.getSourceQuote().isBlank()) {
-				String explanation = evaluation.status() == ConditionStatus.MET
-						? "저장된 학생 정보가 공고의 조건을 충족합니다." : conditionMessage(evaluation.reason());
+				String explanation = detail == null ? "저장된 학생 정보가 공고의 조건을 충족합니다." : detail.message();
 				evidence.add(new EvaluatedCondition(condition, explanation));
 			}
 			switch (evaluation.status()) {
 				case MET -> { }
-				case NOT_MET -> unmet.add(conditionResult(condition, actual, evaluation));
-				case NEEDS_REVIEW -> unresolved.add(conditionResult(condition, actual, evaluation));
+				case NOT_MET -> unmet.add(detail);
+				case NEEDS_REVIEW -> unresolved.add(detail);
 			}
 		}
 
@@ -87,6 +96,7 @@ class AnalysisResultEvaluator {
 		JsonNode expected = json.readTree(condition.getExpectedValue());
 		return switch (condition.getFieldName()) {
 			case "grade" -> compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGrade);
+			case VOLUNTEER_HOURS -> compareVolunteerMinimum(condition, actual, expected);
 			case "cumulativeGpa", "previousSemesterGpa" -> hasConfirmedGpaScale(condition, expected)
 					? compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGpa)
 					: review(condition, ConditionReason.UNSUPPORTED_RULE);
@@ -95,6 +105,26 @@ class AnalysisResultEvaluator {
 			case "gender" -> compareExact(condition, actual, expected, value -> isEnumName(value, Gender.values()));
 			default -> review(condition, ConditionReason.UNSUPPORTED_RULE);
 		};
+	}
+
+	private ConditionEvaluation compareVolunteerMinimum(ScholarshipCondition condition, JsonNode actual, JsonNode expected) {
+		String quote = condition.getSourceQuote();
+		if (!"GTE".equals(condition.getOperator()) || !expected.isNumber() || expected.decimalValue().signum() < 0
+				|| quote == null) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		var minimum = CUMULATIVE_VOLUNTEER_MINIMUM.matcher(quote.strip());
+		if (!minimum.matches() || new BigDecimal(minimum.group(1)).compareTo(expected.decimalValue()) != 0) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		var comparison = matcher.match(volunteerMinutes(actual), NumericOperator.GTE,
+				expected.decimalValue().multiply(MINUTES_PER_HOUR));
+		return ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), comparison);
+	}
+
+	private static BigDecimal volunteerMinutes(JsonNode value) {
+		return value.isIntegralNumber() && value.canConvertToLong() && value.asLong() >= 0
+				? BigDecimal.valueOf(value.asLong()) : null;
 	}
 
 	private ConditionEvaluation compareNumber(ScholarshipCondition condition, JsonNode actual, JsonNode expected,
@@ -208,13 +238,42 @@ class AnalysisResultEvaluator {
 		return false;
 	}
 
-	private static ConditionResult conditionResult(ScholarshipCondition condition, JsonNode actual,
+	private ConditionResult conditionResult(ScholarshipCondition condition, JsonNode actual,
 			ConditionEvaluation evaluation) {
 		String field = condition.getFieldName();
+		if (VOLUNTEER_HOURS.equals(field)) {
+			return volunteerConditionResult(condition, actual, evaluation);
+		}
 		JsonNode actualValue = actual.isNumber() || actual.isString() ? actual : null;
 		String unit = evaluation.gap() == null ? null : "grade".equals(field) ? "학년" : "학점";
 		return new ConditionResult(condition.getConditionId(), field, condition.isRequired(), actualValue,
 				condition.getDescription(), evaluation.gap(), unit, evaluation.reason(), conditionMessage(evaluation.reason()));
+	}
+
+	private ConditionResult volunteerConditionResult(ScholarshipCondition condition, JsonNode actual,
+			ConditionEvaluation evaluation) {
+		BigDecimal duration = volunteerMinutes(actual);
+		BigDecimal gap = evaluation.gap();
+		String unit = null;
+		if (duration != null || gap != null) {
+			// Prefer hours only when both values have an exact decimal representation. Otherwise use minutes.
+			boolean exactHours = hasExactHours(duration) && hasExactHours(gap);
+			unit = exactHours ? "시간" : "분";
+			if (exactHours) {
+				duration = duration == null ? null : duration.divide(MINUTES_PER_HOUR);
+				gap = gap == null ? null : gap.divide(MINUTES_PER_HOUR);
+			}
+		}
+		String message = gap == null ? conditionMessage(evaluation.reason())
+				: "봉사시간이 " + gap.stripTrailingZeros().toPlainString() + unit + " 부족합니다.";
+		return new ConditionResult(condition.getConditionId(), condition.getFieldName(), condition.isRequired(),
+				duration == null ? null : json.getNodeFactory().numberNode(duration), condition.getDescription(),
+				gap, unit, evaluation.reason(), message);
+	}
+
+	private static boolean hasExactHours(BigDecimal minutes) {
+		// Dividing by 60 can repeat only if the factor of 3 cannot be cancelled.
+		return minutes == null || minutes.unscaledValue().mod(THREE).signum() == 0;
 	}
 
 	private static String conditionMessage(ConditionReason reason) {

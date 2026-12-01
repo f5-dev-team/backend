@@ -243,6 +243,66 @@ class AnalysisWorkerIntegrationTest {
 				.as(testCase.key()).isEqualTo(testCase.expectedStatus()));
 	}
 
+	@Test
+	void comparesOnlyVerifiableCumulativeVolunteerMinimumsAndPreservesExactGaps() {
+		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"volunteerMinutes\":750", "\"volunteerMinutes\":1800"),
+				StudentProfileSaveRequest.class)).profile();
+		long unmet = addVolunteerCondition("volunteer-unmet", "40", "누적 봉사시간 40시간 이상");
+		long exact = addVolunteerCondition("volunteer-exact", "30", "봉사활동 누적 30시간 이상");
+		long above = addVolunteerCondition("volunteer-above", "29.5", "총 봉사시간 29.5시간 이상.");
+		long period = addVolunteerCondition("volunteer-period", "40", "최근 1년간 누적 봉사시간 40시간 이상");
+		long semester = addVolunteerCondition("volunteer-semester", "40", "직전 학기 누적 봉사시간 40시간 이상");
+		long ambiguous = addVolunteerCondition("volunteer-ambiguous", "40", "봉사시간 40시간 이상");
+		long wrongDayUnit = addVolunteerCondition("volunteer-wrong-unit", "40", "누적 봉사시간 40분 이상");
+		long wrongNumber = addVolunteerCondition("volunteer-wrong-threshold", "40", "누적 봉사시간 30시간 이상");
+		long compound = addVolunteerCondition("volunteer-compound", "40", "누적 봉사시간 40시간 이상 또는 학교장 추천");
+		long fineGrained = addVolunteerCondition("volunteer-fine-grained", "30.02", "누적 봉사시간 30.02시간 이상");
+		long id = Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+		assertThat(worker.runNext()).isTrue();
+
+		assertThat(queryResult(id, exact, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(id, above, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(id, unmet, "eligibility_status")).isEqualTo("INELIGIBLE");
+		var shortfall = json.readTree(queryResult(id, unmet, "unmet_conditions")).get(0);
+		assertThat(shortfall.path("field").asString()).isEqualTo("volunteerHours");
+		assertThat(shortfall.path("actualValue").decimalValue()).isEqualByComparingTo("30");
+		assertThat(shortfall.path("gap").decimalValue()).isEqualByComparingTo("10");
+		assertThat(shortfall.path("unit").asString()).isEqualTo("시간");
+		assertThat(shortfall.path("message").asString()).isEqualTo("봉사시간이 10시간 부족합니다.");
+		var fineGap = json.readTree(queryResult(id, fineGrained, "unmet_conditions")).get(0);
+		assertThat(fineGap.path("gap").decimalValue()).isEqualByComparingTo("0.02");
+		for (long target : List.of(period, semester, ambiguous, wrongDayUnit, wrongNumber, compound)) {
+			assertThat(queryResult(id, target, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			var review = json.readTree(queryResult(id, target, "unresolved_conditions")).get(0);
+			assertThat(review.path("reasonCode").asString()).isEqualTo("UNSUPPORTED_RULE");
+			assertThat(review.path("gap").isNull()).isTrue();
+		}
+
+		var minuteProfile = profiles.save(userId, json.readValue(PROFILE.replace("\"volunteerMinutes\":750", "\"volunteerMinutes\":1799"),
+				StudentProfileSaveRequest.class)).profile();
+		long minuteAnalysis = Long.parseLong(analyses.create(userId, minuteProfile.version()).analysisId());
+		assertThat(worker.runNext()).isTrue();
+		var minuteGap = json.readTree(queryResult(minuteAnalysis, exact, "unmet_conditions")).get(0);
+		assertThat(minuteGap.path("actualValue").decimalValue()).isEqualByComparingTo("1799");
+		assertThat(minuteGap.path("gap").decimalValue()).isEqualByComparingTo("1");
+		assertThat(minuteGap.path("unit").asString()).isEqualTo("분");
+
+		var missingProfile = profiles.save(userId, json.readValue(PROFILE.replace("\"volunteerMinutes\":750", "\"volunteerMinutes\":null"),
+				StudentProfileSaveRequest.class)).profile();
+		long missingAnalysis = Long.parseLong(analyses.create(userId, missingProfile.version()).analysisId());
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(missingAnalysis, exact, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		var missing = json.readTree(queryResult(missingAnalysis, exact, "unresolved_conditions")).get(0);
+		assertThat(missing.path("reasonCode").asString()).isEqualTo("PROFILE_VALUE_MISSING");
+		assertThat(missing.path("actualValue").isNull()).isTrue();
+	}
+
+	private long addVolunteerCondition(String key, String threshold, String quote) {
+		long scholarship = addScholarship(key, "READY");
+		addCondition(scholarship, 1, "volunteerHours", "GTE", threshold, quote, true);
+		return scholarship;
+	}
+
 	private record GpaCase(String key, String operator, String threshold, String quote, String expectedStatus) { }
 
 	@Test
