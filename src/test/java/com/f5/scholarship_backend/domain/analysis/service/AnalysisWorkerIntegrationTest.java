@@ -245,6 +245,22 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void comparesPinnedDepartmentCodesAgainstConfiguredAnnouncementNames() {
+		long matched = addScholarship("department-matched", "READY");
+		addCondition(matched, 1, "department", "EQ", "\"컴퓨터공학과\"", "컴퓨터공학과 재학생", true);
+		long unmapped = addScholarship("department-unmapped", "READY");
+		addCondition(unmapped, 1, "department", "IN", "[\"CS\",\"미등록학과\"]", "지원 대상 학과", true);
+
+		long analysis = startAnalysis();
+		profiles.save(userId, json.readValue(PROFILE.replace("\"departmentCode\":\"CS\"", "\"departmentCode\":null"),
+				StudentProfileSaveRequest.class));
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(analysis, matched, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(analysis, unmapped, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+	}
+
+	@Test
 	void comparesOnlyVerifiableCumulativeVolunteerMinimumsAndPreservesExactGaps() {
 		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"volunteerMinutes\":750", "\"volunteerMinutes\":1800"),
 				StudentProfileSaveRequest.class)).profile();

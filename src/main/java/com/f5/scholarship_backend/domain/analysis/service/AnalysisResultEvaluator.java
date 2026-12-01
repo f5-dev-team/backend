@@ -19,6 +19,7 @@ import com.f5.scholarship_backend.domain.matching.model.ConditionEvaluation;
 import com.f5.scholarship_backend.domain.matching.service.EligibilityEvaluator;
 import com.f5.scholarship_backend.domain.matching.service.NumericConditionMatcher;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
+import com.f5.scholarship_backend.domain.student.config.StudentProfileProperties;
 import com.f5.scholarship_backend.domain.student.enums.EnrollmentStatus;
 import com.f5.scholarship_backend.domain.student.enums.Gender;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,7 @@ class AnalysisResultEvaluator {
 	private static final BigDecimal GPA_MAX = new BigDecimal("4.5");
 	private static final String DECIMAL = "[0-9]+(?:\\.[0-9]+)?";
 	private static final String AGE = "age";
+	private static final String DEPARTMENT = "department";
 	private static final String VOLUNTEER_HOURS = "volunteerHours";
 	private static final BigDecimal MINUTES_PER_HOUR = BigDecimal.valueOf(60);
 	private static final BigInteger THREE = BigInteger.valueOf(3);
@@ -52,11 +54,14 @@ class AnalysisResultEvaluator {
 	private final NumericConditionMatcher matcher;
 	private final EligibilityEvaluator evaluator;
 	private final JsonMapper json;
+	private final StudentProfileProperties profileProperties;
 
-	AnalysisResultEvaluator(NumericConditionMatcher matcher, EligibilityEvaluator evaluator, JsonMapper json) {
+	AnalysisResultEvaluator(NumericConditionMatcher matcher, EligibilityEvaluator evaluator, JsonMapper json,
+			StudentProfileProperties profileProperties) {
 		this.matcher = matcher;
 		this.evaluator = evaluator;
 		this.json = json;
+		this.profileProperties = profileProperties;
 	}
 
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
@@ -66,8 +71,11 @@ class AnalysisResultEvaluator {
 		var unmet = new ArrayList<ConditionResult>();
 		var unresolved = new ArrayList<ConditionResult>();
 		for (var condition : conditions) {
-			JsonNode actual = profile.path(VOLUNTEER_HOURS.equals(condition.getFieldName())
-					? "volunteerMinutes" : condition.getFieldName());
+			JsonNode actual = profile.path(switch (condition.getFieldName()) {
+				case VOLUNTEER_HOURS -> "volunteerMinutes";
+				case DEPARTMENT -> "departmentCode";
+				default -> condition.getFieldName();
+			});
 			var evaluation = AGE.equals(condition.getFieldName())
 					? evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote)
 					: new EvaluatedValue(actual, evaluateCondition(condition, actual));
@@ -125,6 +133,7 @@ class AnalysisResultEvaluator {
 		}
 		JsonNode expected = json.readTree(condition.getExpectedValue());
 		return switch (condition.getFieldName()) {
+			case DEPARTMENT -> compareDepartment(condition, actual, expected);
 			case "grade" -> compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGrade);
 			case VOLUNTEER_HOURS -> compareVolunteerMinimum(condition, actual, expected);
 			case "cumulativeGpa", "previousSemesterGpa" -> hasConfirmedGpaScale(condition, expected)
@@ -172,18 +181,39 @@ class AnalysisResultEvaluator {
 		return ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), result);
 	}
 
+	private ConditionEvaluation compareDepartment(ScholarshipCondition condition, JsonNode actual, JsonNode expected) {
+		var options = exactOptions(condition.getOperator(), expected);
+		if (options.isEmpty()) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		var codes = new ArrayList<String>(options.size());
+		for (var option : options) {
+			var code = option.isString() ? profileProperties.resolveDepartmentCode(option.asString()) : Optional.<String>empty();
+			if (code.isEmpty()) {
+				return review(condition, ConditionReason.UNSUPPORTED_RULE);
+			}
+			codes.add(code.orElseThrow());
+		}
+		if (actual.isMissingNode() || actual.isNull()) {
+			return review(condition, ConditionReason.PROFILE_VALUE_MISSING);
+		}
+		if (!actual.isString() || !profileProperties.departmentMaxGrades().containsKey(actual.asString())) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		return exactMatch(condition, codes.contains(actual.asString()));
+	}
+
+	private static List<JsonNode> exactOptions(String operator, JsonNode expected) {
+		return switch (operator) {
+			case "EQ" -> List.of(expected);
+			case "IN" -> expected.isArray() ? expected.valueStream().toList() : List.of();
+			default -> List.of();
+		};
+	}
+
 	private static ConditionEvaluation compareExact(ScholarshipCondition condition, JsonNode actual, JsonNode expected,
 			Predicate<JsonNode> validValue) {
-		List<JsonNode> options = new ArrayList<>();
-		switch (condition.getOperator()) {
-			case "EQ" -> options.add(expected);
-			case "IN" -> {
-				if (expected.isArray()) {
-					expected.forEach(options::add);
-				}
-			}
-			default -> { }
-		}
+		var options = exactOptions(condition.getOperator(), expected);
 		if (options.isEmpty() || options.stream().anyMatch(value -> !validValue.test(value))) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
@@ -192,6 +222,10 @@ class AnalysisResultEvaluator {
 		}
 		boolean matched = options.stream().anyMatch(option -> actual.isNumber()
 				? actual.decimalValue().compareTo(option.decimalValue()) == 0 : actual.equals(option));
+		return exactMatch(condition, matched);
+	}
+
+	private static ConditionEvaluation exactMatch(ScholarshipCondition condition, boolean matched) {
 		return new ConditionEvaluation(condition.getConditionId(), condition.isRequired(),
 				matched ? ConditionStatus.MET : ConditionStatus.NOT_MET, null,
 				matched ? null : ConditionReason.CONDITION_NOT_MET);
