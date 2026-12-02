@@ -21,6 +21,7 @@ import com.f5.scholarship_backend.domain.matching.model.ConditionEvaluation;
 import com.f5.scholarship_backend.domain.matching.service.EligibilityEvaluator;
 import com.f5.scholarship_backend.domain.matching.service.NumericConditionMatcher;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
+import com.f5.scholarship_backend.domain.student.config.ResidenceCodeCatalog;
 import com.f5.scholarship_backend.domain.student.config.StudentProfileProperties;
 import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest.SpecialEligibility;
 import com.f5.scholarship_backend.domain.student.enums.EnrollmentStatus;
@@ -36,6 +37,7 @@ class AnalysisResultEvaluator {
 	private static final String AGE = "age";
 	private static final String DEPARTMENT = "department";
 	private static final String INCOME_BRACKET = "incomeBracket";
+	private static final String RESIDENCE = "residenceAddress";
 	private static final Pattern SIMPLE_DEPARTMENT_TARGET = Pattern.compile(
 			"(?U)\\s*(?:(?:지원\\s*대상(?:\\s*학과)?|대상\\s*학과|학과)\\s*[:：]\\s*)?"
 			+ "(?<names>.+?)(?:\\s*(?:소속\\s*)?(?:재학생|학생))?\\s*[.。]?\\s*");
@@ -63,13 +65,15 @@ class AnalysisResultEvaluator {
 	private final EligibilityEvaluator evaluator;
 	private final JsonMapper json;
 	private final StudentProfileProperties profileProperties;
+	private final ResidenceCodeCatalog residenceCodes;
 
 	AnalysisResultEvaluator(NumericConditionMatcher matcher, EligibilityEvaluator evaluator, JsonMapper json,
-			StudentProfileProperties profileProperties) {
+			StudentProfileProperties profileProperties, ResidenceCodeCatalog residenceCodes) {
 		this.matcher = matcher;
 		this.evaluator = evaluator;
 		this.json = json;
 		this.profileProperties = profileProperties;
+		this.residenceCodes = residenceCodes;
 	}
 
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
@@ -89,6 +93,7 @@ class AnalysisResultEvaluator {
 				case INCOME_BRACKET -> "TEXT".equals(condition.getOperator())
 						? evaluateSpecialEligibility(condition, profile.path("specialEligibility"))
 						: evaluateIncome(condition, profile.path("incomeAssessment"));
+				case RESIDENCE -> evaluateResidence(condition, profile.path("residence"));
 				case "other" -> evaluateSpecialEligibility(condition, profile.path("specialEligibility"));
 				default -> new EvaluatedValue(actual, evaluateCondition(condition, actual));
 			};
@@ -138,6 +143,32 @@ class AnalysisResultEvaluator {
 		var comparison = matcher.match(age == null ? null : BigDecimal.valueOf(age), ageRule.operator(), ageRule.threshold());
 		return new EvaluatedValue(age == null ? unknownAge : json.getNodeFactory().numberNode(age.intValue()),
 				ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), comparison));
+	}
+
+	private EvaluatedValue evaluateResidence(ScholarshipCondition condition, JsonNode residence) {
+		var unknown = json.getNodeFactory().nullNode();
+		var expected = condition.getExpectedValue();
+		var targets = expected == null ? Set.<ResidenceCodeCatalog.Region>of()
+				: ResidenceRule.confirmedTargets(residenceCodes,
+						exactOptions(condition.getOperator(), json.readTree(expected)), condition.getSourceQuote());
+		if (targets.isEmpty()) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		var status = residence.path("status");
+		var sido = residence.path("sidoCode");
+		var sigungu = residence.path("sigunguCode");
+		if (status.isString() && "NOT_REGISTERED".equals(status.asString())
+				&& (sido.isNull() || sido.isMissingNode()) && (sigungu.isNull() || sigungu.isMissingNode())) {
+			return new EvaluatedValue(unknown, exactMatch(condition, false), "1년 이상 주민등록된 주소지가 없습니다.");
+		}
+		if (!status.isString() || !"REGISTERED".equals(status.asString())
+				|| !sido.isString() || !sigungu.isString() || !residenceCodes.contains(sido.asString(), sigungu.asString())) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+					"1년 이상 주민등록된 본인 주소지 정보가 필요합니다.");
+		}
+		var address = residenceCodes.resolve(sigungu.asString()).orElseThrow();
+		return new EvaluatedValue(json.getNodeFactory().stringNode(address.name()),
+				exactMatch(condition, targets.stream().anyMatch(region -> region.includes(address))));
 	}
 
 	private EvaluatedValue evaluateIncome(ScholarshipCondition condition, JsonNode assessment) {

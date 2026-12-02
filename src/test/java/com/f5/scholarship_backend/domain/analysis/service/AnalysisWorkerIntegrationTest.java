@@ -245,6 +245,26 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void comparesTheRegisteredAddressAtAnalysisSubmission() {
+		long province = addScholarship("residence-province", "READY");
+		addCondition(province, 1, "residenceAddress", "EQ", "\"경기도\"", "경기도에 1년 이상 주민등록", true);
+		long district = addScholarship("residence-district", "READY");
+		addCondition(district, 1, "residenceAddress", "EQ", "\"서울특별시 중구\"", "서울특별시 중구에 1년 이상 주민등록", true);
+		String fixture = PROFILE.replace("\"residence\":null", """
+				"residence":{"status":"REGISTERED","sidoCode":"41","sigunguCode":"41135"}
+				""");
+		var profile = profiles.save(userId, json.readValue(fixture, StudentProfileSaveRequest.class)).profile();
+		long id = Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+		profiles.save(userId, json.readValue(PROFILE, StudentProfileSaveRequest.class));
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(id, province, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(id, district, "eligibility_status")).isEqualTo("INELIGIBLE");
+		var unmet = json.readTree(queryResult(id, district, "unmet_conditions")).get(0);
+		assertThat(unmet.path("actualValue").asString()).isEqualTo("경기도 성남시 분당구");
+	}
+
+	@Test
 	void comparesPinnedIncomeAndWelfareEligibility() {
 		long income = addScholarship("income-match", "READY");
 		addCondition(income, 1, "incomeBracket", "LTE", "4", "2026년 2학기 4구간 이하", true);
