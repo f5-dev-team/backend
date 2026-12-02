@@ -22,6 +22,7 @@ import com.f5.scholarship_backend.domain.matching.service.EligibilityEvaluator;
 import com.f5.scholarship_backend.domain.matching.service.NumericConditionMatcher;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
 import com.f5.scholarship_backend.domain.student.config.StudentProfileProperties;
+import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest.SpecialEligibility;
 import com.f5.scholarship_backend.domain.student.enums.EnrollmentStatus;
 import com.f5.scholarship_backend.domain.student.enums.Gender;
 import org.springframework.stereotype.Component;
@@ -34,6 +35,7 @@ class AnalysisResultEvaluator {
 	private static final String DECIMAL = "[0-9]+(?:\\.[0-9]+)?";
 	private static final String AGE = "age";
 	private static final String DEPARTMENT = "department";
+	private static final String INCOME_BRACKET = "incomeBracket";
 	private static final Pattern SIMPLE_DEPARTMENT_TARGET = Pattern.compile(
 			"(?U)\\s*(?:(?:지원\\s*대상(?:\\s*학과)?|대상\\s*학과|학과)\\s*[:：]\\s*)?"
 			+ "(?<names>.+?)(?:\\s*(?:소속\\s*)?(?:재학생|학생))?\\s*[.。]?\\s*");
@@ -82,9 +84,14 @@ class AnalysisResultEvaluator {
 				case DEPARTMENT -> "departmentCode";
 				default -> condition.getFieldName();
 			});
-			var evaluation = AGE.equals(condition.getFieldName())
-					? evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote)
-					: new EvaluatedValue(actual, evaluateCondition(condition, actual));
+			var evaluation = switch (condition.getFieldName()) {
+				case AGE -> evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote);
+				case INCOME_BRACKET -> "TEXT".equals(condition.getOperator())
+						? evaluateSpecialEligibility(condition, profile.path("specialEligibility"))
+						: evaluateIncome(condition, profile.path("incomeAssessment"));
+				case "other" -> evaluateSpecialEligibility(condition, profile.path("specialEligibility"));
+				default -> new EvaluatedValue(actual, evaluateCondition(condition, actual));
+			};
 			evaluations.add(evaluation.result());
 			var detail = evaluation.result().status() == ConditionStatus.MET ? null
 					: conditionResult(condition, evaluation);
@@ -131,6 +138,50 @@ class AnalysisResultEvaluator {
 		var comparison = matcher.match(age == null ? null : BigDecimal.valueOf(age), ageRule.operator(), ageRule.threshold());
 		return new EvaluatedValue(age == null ? unknownAge : json.getNodeFactory().numberNode(age.intValue()),
 				ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), comparison));
+	}
+
+	private EvaluatedValue evaluateIncome(ScholarshipCondition condition, JsonNode assessment) {
+		var unknown = json.getNodeFactory().nullNode();
+		if (condition.getExpectedValue() == null) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		var parsed = IncomeRule.fromQuote(condition.getSourceQuote(), condition.getOperator(),
+				json.readTree(condition.getExpectedValue()));
+		if (parsed.isEmpty()) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		var rule = parsed.orElseThrow();
+		var bracket = assessment.path("bracket");
+		var status = assessment.path("status");
+		if (!status.isString() || !"CALCULATED".equals(status.asString()) || !bracket.isString()) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+					"공고 기준에 해당하는 학생의 소득 산정 정보가 필요합니다.");
+		}
+		var year = assessment.path("year");
+		var semester = assessment.path("semester");
+		var scale = assessment.path("scale");
+		if (!year.isIntegralNumber() || !year.canConvertToInt() || year.asInt() != rule.year()
+				|| !semester.isIntegralNumber() || !semester.canConvertToInt() || semester.asInt() != rule.semester()
+				|| !scale.isString() || !rule.scale().name().equals(scale.asString())) {
+			return new EvaluatedValue(bracket, review(condition, ConditionReason.UNSUPPORTED_RULE),
+					"공고와 학생의 소득 산정 학기 또는 구간 체계가 달라 확인이 필요합니다.");
+		}
+		Integer actual = IncomeRule.rank(bracket.asString(), rule.scale());
+		return new EvaluatedValue(bracket, actual == null ? review(condition, ConditionReason.PROFILE_VALUE_MISSING)
+				: exactMatch(condition, rule.matches(actual)));
+	}
+
+	private EvaluatedValue evaluateSpecialEligibility(ScholarshipCondition condition, JsonNode special) {
+		var unknown = json.getNodeFactory().nullNode();
+		var expected = IncomeRule.specialFromQuote(condition.getSourceQuote());
+		if (!"TEXT".equals(condition.getOperator()) || condition.getExpectedValue() != null || expected.isEmpty()) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		if (!isEnumName(special, SpecialEligibility.values()) || "UNKNOWN".equals(special.asString())) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+					"학생의 기초생활수급·차상위 자격 정보가 필요합니다.");
+		}
+		return new EvaluatedValue(special, exactMatch(condition, expected.orElseThrow().name().equals(special.asString())));
 	}
 
 	private ConditionEvaluation evaluateCondition(ScholarshipCondition condition, JsonNode actual) {

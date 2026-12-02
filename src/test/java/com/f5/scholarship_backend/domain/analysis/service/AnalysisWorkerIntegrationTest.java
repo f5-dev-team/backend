@@ -245,6 +245,24 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void comparesPinnedIncomeAndWelfareEligibility() {
+		long income = addScholarship("income-match", "READY");
+		addCondition(income, 1, "incomeBracket", "LTE", "4", "2026년 2학기 4구간 이하", true);
+		long welfare = addScholarship("welfare-required", "READY");
+		addCondition(welfare, 1, "other", "TEXT", null, "기초생활수급자", true);
+		String fixture = PROFILE.replace("\"incomeAssessment\":null", """
+				"incomeAssessment":{"status":"CALCULATED","year":2026,"semester":2,"scale":"TEN_BRACKETS","bracket":"4"}
+				""").replace("\"specialEligibility\":null", "\"specialEligibility\":\"NONE\"");
+		var profile = profiles.save(userId, json.readValue(fixture, StudentProfileSaveRequest.class)).profile();
+		long id = Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+		profiles.save(userId, json.readValue(PROFILE, StudentProfileSaveRequest.class));
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(id, income, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(id, welfare, "eligibility_status")).isEqualTo("INELIGIBLE");
+	}
+
+	@Test
 	void comparesPinnedDepartmentCodesAgainstConfiguredAnnouncementNames() {
 		long matched = addScholarship("department-matched", "READY");
 		addCondition(matched, 1, "department", "EQ", "\"컴퓨터공학과\"", "컴퓨터공학과 재학생", true);
