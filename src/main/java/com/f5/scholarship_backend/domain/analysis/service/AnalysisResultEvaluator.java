@@ -86,8 +86,10 @@ class AnalysisResultEvaluator {
 			});
 			var evaluation = switch (condition.getFieldName()) {
 				case AGE -> evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote);
-				case INCOME_BRACKET -> evaluateIncome(condition, profile.path("incomeAssessment"));
-				case "other" -> evaluateOther(condition, profile.path("specialEligibility"));
+				case INCOME_BRACKET -> "TEXT".equals(condition.getOperator())
+						? evaluateSpecialEligibility(condition, profile.path("specialEligibility"))
+						: evaluateIncome(condition, profile.path("incomeAssessment"));
+				case "other" -> evaluateSpecialEligibility(condition, profile.path("specialEligibility"));
 				default -> new EvaluatedValue(actual, evaluateCondition(condition, actual));
 			};
 			evaluations.add(evaluation.result());
@@ -169,7 +171,7 @@ class AnalysisResultEvaluator {
 				: exactMatch(condition, rule.matches(actual)));
 	}
 
-	private EvaluatedValue evaluateOther(ScholarshipCondition condition, JsonNode special) {
+	private EvaluatedValue evaluateSpecialEligibility(ScholarshipCondition condition, JsonNode special) {
 		var unknown = json.getNodeFactory().nullNode();
 		var expected = IncomeRule.specialFromQuote(condition.getSourceQuote());
 		if (!"TEXT".equals(condition.getOperator()) || condition.getExpectedValue() != null || expected.isEmpty()) {

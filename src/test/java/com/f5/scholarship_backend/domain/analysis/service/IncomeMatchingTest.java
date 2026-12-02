@@ -60,7 +60,9 @@ class IncomeMatchingTest {
 			""")
 	void treatsWelfareEligibilityAsItsOwnCondition(String special, String quote, EligibilityStatus status, ConditionReason reason) {
 		String profile = "{\"specialEligibility\":" + special + "}";
-		assertResult(evaluate(profile, "other", "TEXT", null, quote), status, reason);
+		for (String field : List.of("other", "incomeBracket")) {
+			assertResult(evaluate(profile, field, "TEXT", null, quote), status, reason);
+		}
 	}
 
 	private AnalysisResultEvaluator.Result evaluate(String profile, String field, String operator, String expected, String quote) {
