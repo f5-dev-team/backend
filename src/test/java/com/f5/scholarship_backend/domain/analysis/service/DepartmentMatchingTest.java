@@ -8,6 +8,7 @@ import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
 import com.f5.scholarship_backend.domain.matching.service.EligibilityEvaluator;
 import com.f5.scholarship_backend.domain.matching.service.NumericConditionMatcher;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
+import com.f5.scholarship_backend.domain.student.config.ResidenceCodeCatalog;
 import com.f5.scholarship_backend.domain.student.config.StudentProfileProperties;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -19,7 +20,9 @@ class DepartmentMatchingTest {
 	private final AnalysisResultEvaluator evaluator = new AnalysisResultEvaluator(
 			new NumericConditionMatcher(), new EligibilityEvaluator(), json,
 			new StudentProfileProperties(Map.of("CS", 4, "EE", 4),
-					Map.of("CS", List.of("컴퓨터공학과", "융합전공"), "EE", List.of("전자공학과", "융합전공"))));
+					Map.of("CS", List.of("컴퓨터공학과", "융합전공"), "EE", List.of("전자공학과", "융합전공"))), new ResidenceCodeCatalog());
+
+	DepartmentMatchingTest() throws java.io.IOException { }
 
 	@ParameterizedTest
 	@CsvSource(delimiter = '|', textBlock = """
