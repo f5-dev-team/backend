@@ -3,6 +3,7 @@ package com.f5.scholarship_backend.domain.notification;
 import java.net.URI;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.ZoneOffset;
 import java.util.List;
 import com.f5.scholarship_backend.domain.crawl.model.CrawledPost;
@@ -28,9 +29,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -50,6 +53,7 @@ class NotificationApiIntegrationTest {
 	@Autowired private ScholarshipCollector collector;
 	@Autowired private LeaseManager leases;
 	@Autowired private NotificationGenerationService generation;
+	@MockitoSpyBean private Clock clock;
 
 	@AfterEach
 	void clearFixtures() {
@@ -159,6 +163,7 @@ class NotificationApiIntegrationTest {
 		long old = createScholarship("past-version-only", cutoff);
 		versions.save(new ScholarshipVersion(old, 2, "최신 공고", "https://example.test/notice", "본문", null, CREATED));
 
+		doReturn(CREATED).when(clock).instant();
 		var job = new DeadlineNotificationJob(versions, generation, Clock.fixed(CREATED, ZoneOffset.UTC), 72);
 		job.run();
 		job.run();
@@ -170,6 +175,24 @@ class NotificationApiIntegrationTest {
 				Timestamp.from(cutoff.minusSeconds(1)), boundary);
 		job.run();
 		assertThat(countNotifications()).isEqualTo(2);
+	}
+
+	@Test
+	void rechecksDeadlineAndUsesTheProcessingTimeAfterCandidateSelection() {
+		account("deadline-delayed", UserRole.USER, true);
+		var window = Duration.ofHours(72);
+		var processingTime = CREATED.plusSeconds(2);
+		long expired = createScholarship("expired-during-scan", CREATED.plusSeconds(1));
+		long open = createScholarship("still-open", CREATED.plus(window));
+		assertThat(versions.findDeadlineNotificationCandidates(CREATED, CREATED.plus(window)))
+				.contains(expired, open);
+
+		doReturn(processingTime).when(clock).instant();
+		generation.recordDeadline(expired, window);
+		generation.recordDeadline(open, window);
+		assertThat(countNotifications()).isEqualTo(1);
+		assertThat(jdbc.queryForObject("select created_at from notifications where scholarship_id = ?", Timestamp.class, open).toLocalDateTime())
+				.isEqualTo(processingTime.atOffset(ZoneOffset.UTC).toLocalDateTime());
 	}
 
 	private long account(String name, UserRole role, boolean subscribe) {

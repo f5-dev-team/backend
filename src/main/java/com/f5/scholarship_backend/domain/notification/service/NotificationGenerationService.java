@@ -1,6 +1,9 @@
 package com.f5.scholarship_backend.domain.notification.service;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import com.f5.scholarship_backend.domain.notification.enums.NotificationType;
 import com.f5.scholarship_backend.domain.notification.repository.NotificationWriter;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
@@ -15,12 +18,14 @@ public class NotificationGenerationService {
 	private final NotificationWriter writer;
 	private final ScholarshipRepository scholarships;
 	private final ScholarshipVersionRepository versions;
+	private final Clock clock;
 
 	public NotificationGenerationService(NotificationWriter writer, ScholarshipRepository scholarships,
-			ScholarshipVersionRepository versions) {
+			ScholarshipVersionRepository versions, Clock clock) {
 		this.writer = writer;
 		this.scholarships = scholarships;
 		this.versions = versions;
+		this.clock = clock;
 	}
 
 	/** The collector holds the scholarship lock and commits the notification with the new notice. */
@@ -37,7 +42,7 @@ public class NotificationGenerationService {
 	}
 
 	@Transactional(isolation = Isolation.READ_COMMITTED)
-	public void recordDeadline(long scholarshipId, Instant now, Instant cutoff) {
+	public void recordDeadline(long scholarshipId, Duration window) {
 		// Recheck the latest version under the same lock used for collection and administrator edits.
 		if (scholarships.findByIdForUpdate(scholarshipId).isEmpty()) {
 			return;
@@ -46,6 +51,8 @@ public class NotificationGenerationService {
 		if (latest == null || latest.getApplicationEndAt() == null) {
 			return;
 		}
+		var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+		var cutoff = now.plus(window);
 		var deadline = latest.getApplicationEndAt();
 		var start = latest.getApplicationStartAt();
 		if (!deadline.isAfter(now) || deadline.isAfter(cutoff) || (start != null && start.isAfter(now))) {

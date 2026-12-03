@@ -37,7 +37,7 @@ public class DeadlineNotificationJob {
 		var cutoff = now.plus(window);
 		for (long id : versions.findDeadlineNotificationCandidates(now, cutoff)) {
 			try {
-				generation.recordDeadline(id, now, cutoff);
+				generation.recordDeadline(id, window);
 			} catch (RuntimeException failure) {
 				log.warn("마감 임박 알림 저장 실패 scholarshipId={}, error={}", id, failure.getClass().getSimpleName());
 			}
