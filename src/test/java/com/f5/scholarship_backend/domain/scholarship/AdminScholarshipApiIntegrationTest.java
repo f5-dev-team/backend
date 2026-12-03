@@ -157,6 +157,47 @@ class AdminScholarshipApiIntegrationTest {
 	}
 
 	@Test
+	void studentsSeeTheLatestDetailAndOriginalsWithoutAdminProcessingErrors() throws Exception {
+		long id = create("student-detail", "이전 공고", "FAILED");
+		version(id, 2, "최신 공고");
+		condition(id, 1, "예전 조건", "2");
+		var latestCondition = condition(id, 2, "최신 조건", "3");
+		document(id, 1, "이전 원본.pdf", "f");
+		long latestDocument = document(id, 2, "최신 원본.pdf", "a");
+		var path = "/api/v1/scholarships/" + id;
+		var student = token(UserRole.USER);
+
+		mvc.perform(get(path).header("Authorization", student)).andExpect(status().isOk())
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(jsonPath("$.meta.requestId").isString())
+				.andExpect(jsonPath("$.data.scholarshipId").value(Long.toString(id)))
+				.andExpect(jsonPath("$.data.title").value("최신 공고"))
+				.andExpect(jsonPath("$.data.version").value(2))
+				.andExpect(jsonPath("$.data.processingStatus").value("FAILED"))
+				.andExpect(jsonPath("$.data.sourceUrl").value("https://example.test/version/2"))
+				.andExpect(jsonPath("$.data.requirements.length()").value(1))
+				.andExpect(jsonPath("$.data.requirements[0].conditionId").value(latestCondition.getConditionId()))
+				.andExpect(jsonPath("$.data.documents.length()").value(1))
+				.andExpect(jsonPath("$.data.documents[0].documentId").value(Long.toString(latestDocument)))
+				.andExpect(jsonPath("$.data.documents[0].bucket").doesNotExist())
+				.andExpect(jsonPath("$.data.documents[0].key").doesNotExist())
+				.andExpect(jsonPath("$.data.processingError").doesNotExist());
+
+		long pending = create("student-pending", "수집만 완료", "PENDING");
+		mvc.perform(get("/api/v1/scholarships/" + pending).header("Authorization", student))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.processingStatus").value("PENDING"))
+				.andExpect(jsonPath("$.data.applicationEndAt").value(nullValue()))
+				.andExpect(jsonPath("$.data.requirements").isEmpty())
+				.andExpect(jsonPath("$.data.documents").isEmpty());
+		mvc.perform(get(path)).andExpect(status().isUnauthorized());
+		mvc.perform(get(path).header("Authorization", token(UserRole.ADMIN))).andExpect(status().isForbidden());
+		for (String missing : List.of("0", "not-an-id", Long.toString(Long.MAX_VALUE))) {
+			mvc.perform(get("/api/v1/scholarships/" + missing).header("Authorization", student))
+					.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+		}
+	}
+
+	@Test
 	void signsLinkedOriginalsEvenIfTheScholarshipProcessingFailed() throws Exception {
 		long id = create("failed-access", "추출 실패 공고", "FAILED");
 		long original = document(id, 1, "원본.pdf", "d");
