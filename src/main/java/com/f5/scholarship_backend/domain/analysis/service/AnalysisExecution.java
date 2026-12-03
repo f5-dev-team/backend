@@ -17,6 +17,7 @@ import com.f5.scholarship_backend.domain.analysis.repository.AnalysisEvidenceRep
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository.AnalysisTarget;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisJobRepository;
+import com.f5.scholarship_backend.domain.notification.service.NotificationGenerationService;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipConditionRepository;
 import org.jsoup.Jsoup;
@@ -39,10 +40,11 @@ class AnalysisExecution {
 	private final AnalysisResultEvaluator evaluator;
 	private final JsonMapper json;
 	private final Clock clock;
+	private final NotificationGenerationService notifications;
 
 	AnalysisExecution(AnalysisJobRepository jobs, AnalysisItemRepository items,
 			AnalysisEvidenceRepository evidence, ScholarshipConditionRepository conditions, AnalysisResultEvaluator evaluator,
-			JsonMapper json, Clock clock) {
+			JsonMapper json, Clock clock, NotificationGenerationService notifications) {
 		this.jobs = jobs;
 		this.items = items;
 		this.evidence = evidence;
@@ -50,6 +52,7 @@ class AnalysisExecution {
 		this.evaluator = evaluator;
 		this.json = json;
 		this.clock = clock;
+		this.notifications = notifications;
 	}
 
 	/** Commit the claim so status polling can see RUNNING before result processing starts. */
@@ -102,6 +105,8 @@ class AnalysisExecution {
 					evidenceStatus, laterOf(now(), job.getStartedAt()));
 		}
 		job.complete(now());
+		jobs.flush();
+		notifications.recordEligible(id, job.getCompletedAt());
 	}
 
 	private static List<AnalysisEvidence> evidenceFor(AnalysisTarget target,

@@ -92,7 +92,7 @@ class AnalysisWorkerIntegrationTest {
 
 	@AfterEach
 	void cleanFixtures() {
-		for (String table : List.of("analysis_evidence", "analysis_items", "analyses", "version_documents",
+		for (String table : List.of("notifications", "analysis_evidence", "analysis_items", "analyses", "version_documents",
 				"scholarship_documents", "scholarship_conditions", "scholarship_versions",
 				"scholarships", "student_profiles", "users")) {
 			jdbc.update("delete from " + table);
@@ -142,6 +142,31 @@ class AnalysisWorkerIntegrationTest {
 		var uncertain = json.readTree(queryResult(id, empty, "unresolved_conditions")).get(0);
 		assertThat(uncertain.path("conditionId").isNull()).isTrue();
 		assertThat(uncertain.path("reasonCode").asString()).isEqualTo("REQUIREMENTS_INCOMPLETE");
+	}
+
+	@Test
+	void notifiesConsentingOwnerOnlyForCompletedEligibleItems() throws Exception {
+		jdbc.update("update users set notification_agreed = 1 where user_id = ?", Long.valueOf(userId));
+		long eligible = addScholarship("notify-eligible", "READY");
+		addCondition(eligible, 1, "grade", "EQ", "3", "", true);
+		long ineligible = addScholarship("notify-ineligible", "READY");
+		addCondition(ineligible, 1, "grade", "EQ", "2", "", true);
+		long unresolved = addScholarship("notify-unresolved", "READY");
+		addCondition(unresolved, 1, "other", "TEXT", null, "", true);
+		long id = startAnalysis();
+
+		assertThat(worker.runNext()).isTrue();
+		execution.execute(id);
+		jdbc.update("update users set notification_agreed = 0 where user_id = ?", Long.valueOf(userId));
+		startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+
+		mockMvc.perform(get("/api/v1/users/me/notifications").header("Authorization", authorization(userId, UserRole.USER)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items.length()").value(1))
+				.andExpect(jsonPath("$.data.items[0].type").value("ELIGIBLE_SCHOLARSHIP"))
+				.andExpect(jsonPath("$.data.items[0].analysisId").value(Long.toString(id)))
+				.andExpect(jsonPath("$.data.items[0].scholarshipId").value(Long.toString(eligible)));
 	}
 
 	@Test

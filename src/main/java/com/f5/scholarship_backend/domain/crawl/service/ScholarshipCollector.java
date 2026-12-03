@@ -12,10 +12,12 @@ import java.util.HexFormat;
 import com.f5.scholarship_backend.domain.crawl.entity.CrawlState;
 import com.f5.scholarship_backend.domain.crawl.model.CrawledPost;
 import com.f5.scholarship_backend.domain.crawl.repository.CrawlStateRepository;
+import com.f5.scholarship_backend.domain.notification.service.NotificationGenerationService;
 import com.f5.scholarship_backend.domain.scholarship.entity.*;
 import com.f5.scholarship_backend.domain.scholarship.repository.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
@@ -27,11 +29,14 @@ public class ScholarshipCollector {
 	private final JsonMapper json;
 	private final Clock clock;
 	private final DocumentLinker documents;
+	private final NotificationGenerationService notifications;
 
 	public ScholarshipCollector(ScholarshipRepository scholarships, ScholarshipVersionRepository versions,
-			CrawlStateRepository states, LeaseManager leases, JsonMapper json, Clock clock, DocumentLinker documents) {
+			CrawlStateRepository states, LeaseManager leases, JsonMapper json, Clock clock, DocumentLinker documents,
+			NotificationGenerationService notifications) {
 		this.scholarships = scholarships; this.versions = versions; this.states = states;
 		this.leases = leases; this.json = json; this.clock = clock; this.documents = documents;
+		this.notifications = notifications;
 	}
 
 	/** 원문 지문과 외부 정정 여부를 확인하고 식별 행·버전·후보를 함께 저장한다. */
@@ -90,7 +95,27 @@ public class ScholarshipCollector {
 		state.imported(fingerprint, version);
 		states.save(state);
 		scholarship.markPending(clock.instant());
+		if (!newOnly && sourceAttachments.stream().allMatch(attachment -> attachment.documentId() != null)
+				&& (fresh || (latest != null && hasMissingAttachments(latest.getSourceAttachments())
+						&& versions.findPriorSourceAttachments(scholarship.getId(), version).stream()
+								.allMatch(this::hasMissingAttachments)))) {
+			notifications.recordNewScholarship(scholarship.getId(), savedVersion.getTitle(), savedVersion.getCreatedAt());
+		}
 		return "COLLECTED";
+	}
+
+	/** Older snapshots without an explicit missing link cannot establish that collection was incomplete. */
+	private boolean hasMissingAttachments(String metadata) {
+		if (metadata == null) {
+			return false;
+		}
+		try {
+			var attachments = json.readTree(metadata);
+			return attachments.isArray() && attachments.valueStream()
+					.anyMatch(attachment -> attachment.has("documentId") && attachment.get("documentId").isNull());
+		} catch (JacksonException invalidMetadata) {
+			return false;
+		}
 	}
 
 	private record SourceAttachment(String name, URI url, Long documentId) { }
