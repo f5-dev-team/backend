@@ -2,8 +2,6 @@ package com.f5.scholarship_backend.domain.scholarship.service;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,9 +12,7 @@ import com.f5.scholarship_backend.domain.document.entity.VersionDocument;
 import java.util.Set;
 import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepository;
 import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipDetailResponse;
-import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipDetailResponse.Document;
 import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipDetailResponse.ProcessingError;
-import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipDetailResponse.Requirement;
 import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipListResponse;
 import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipListResponse.ScholarshipSummary;
 import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipUpdateRequest;
@@ -34,6 +30,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipUpdateRequest.dateOr;
 import static com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipUpdateRequest.textOr;
+import static com.f5.scholarship_backend.domain.scholarship.service.ScholarshipDetailService.requireId;
+import static com.f5.scholarship_backend.domain.scholarship.service.ScholarshipDetailService.utc;
 
 @Service
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -45,15 +43,17 @@ public class AdminScholarshipService {
 	private final VersionDocumentRepository documents;
 	private final JsonMapper json;
 	private final Clock clock;
+	private final ScholarshipDetailService details;
 
 	public AdminScholarshipService(ScholarshipRepository scholarships, ScholarshipVersionRepository versions,
-			ScholarshipConditionRepository conditions, VersionDocumentRepository documents, JsonMapper json, Clock clock) {
+			ScholarshipConditionRepository conditions, VersionDocumentRepository documents, JsonMapper json, Clock clock, ScholarshipDetailService details) {
 		this.scholarships = scholarships;
 		this.versions = versions;
 		this.conditions = conditions;
 		this.documents = documents;
 		this.json = json;
 		this.clock = clock;
+		this.details = details;
 	}
 
 	public AdminScholarshipListResponse findList(int page, int size, String keyword, String processingStatus) {
@@ -73,25 +73,15 @@ public class AdminScholarshipService {
 	}
 
 	public AdminScholarshipDetailResponse findDetail(String scholarshipId) {
-		long id = requireId(scholarshipId);
-		var scholarship = scholarships.findById(id)
-				.orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-		var version = versions.findFirstByScholarshipIdOrderByVersionDesc(id)
-				.orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-		var requirements = conditions.findByScholarshipIdAndVersionOrderByConditionId(id, version.getVersion()).stream()
-				.map(condition -> new Requirement(condition.getConditionId(), condition.getFieldName(), condition.getOperator(),
-						condition.getExpectedValue() == null ? null : json.readTree(condition.getExpectedValue()),
-						condition.getDescription(), condition.isRequired(), condition.getSourceQuote()))
-				.toList();
-		var originals = documents.findDocumentMetadata(id, version.getVersion()).stream()
-				.map(document -> new Document(document.getDocumentId().toString(), document.getFileName(), document.getFileType()))
-				.toList();
+		var detail = details.load(requireId(scholarshipId));
+		var scholarship = detail.scholarship();
+		var data = detail.response();
 		var error = "FAILED".equals(scholarship.getProcessingStatus())
 				? new ProcessingError(scholarship.getProcessingErrorCode(), scholarship.getProcessingErrorMessage()) : null;
-		return new AdminScholarshipDetailResponse(scholarship.getId().toString(), version.getTitle(), version.getOrganization(),
-				version.getDescription(), utc(version.getApplicationStartAt()), utc(version.getApplicationEndAt()),
-				version.getApplicationPeriodText(), version.getSourceUrl(), requirements, originals, version.getVersion(),
-				utc(version.getCreatedAt()), scholarship.getProcessingStatus(), utc(scholarship.getCollectedAt()), error);
+		return new AdminScholarshipDetailResponse(data.scholarshipId(), data.title(), data.organization(), data.description(),
+				data.applicationStartAt(), data.applicationEndAt(), data.applicationPeriodText(), data.sourceUrl(),
+				data.requirements(), data.documents(), data.version(), data.updatedAt(), data.processingStatus(),
+				utc(scholarship.getCollectedAt()), error);
 	}
 
 	@Transactional(isolation = Isolation.READ_COMMITTED)
@@ -217,19 +207,4 @@ public class AdminScholarshipService {
 				}, json.readTree(second)));
 	}
 
-	private static long requireId(String value) {
-		try {
-			long id = Long.parseLong(value);
-			if (id > 0) {
-				return id;
-			}
-		} catch (NumberFormatException invalidId) {
-			throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
-		}
-		throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
-	}
-
-	private static OffsetDateTime utc(Instant value) {
-		return value == null ? null : value.atOffset(ZoneOffset.UTC);
-	}
 }

@@ -3,7 +3,8 @@ package com.f5.scholarship_backend.domain.scholarship.dto;
 import java.time.OffsetDateTime;
 import java.util.List;
 import io.swagger.v3.oas.annotations.media.Schema;
-import tools.jackson.databind.JsonNode;
+import com.f5.scholarship_backend.domain.scholarship.dto.ScholarshipDetailResponse.Document;
+import com.f5.scholarship_backend.domain.scholarship.dto.ScholarshipDetailResponse.Requirement;
 
 public record AdminScholarshipDetailResponse(
 		String scholarshipId,
@@ -22,17 +23,5 @@ public record AdminScholarshipDetailResponse(
 		OffsetDateTime collectedAt,
 		@Schema(nullable = true) ProcessingError processingError
 ) {
-	public record Requirement(
-			String conditionId,
-			String field,
-			String operator,
-			@Schema(nullable = true) JsonNode expectedValue,
-			String description,
-			boolean required,
-			@Schema(nullable = true) String sourceQuote
-	) { }
-
-	public record Document(String documentId, String fileName, String fileType) { }
-
 	public record ProcessingError(String code, String message) { }
 }
