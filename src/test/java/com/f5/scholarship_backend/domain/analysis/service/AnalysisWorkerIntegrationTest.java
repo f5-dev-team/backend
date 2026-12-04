@@ -48,6 +48,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
@@ -91,7 +92,7 @@ class AnalysisWorkerIntegrationTest {
 
 	@AfterEach
 	void cleanFixtures() {
-		for (String table : List.of("analysis_evidence", "analysis_items", "analyses", "version_documents",
+		for (String table : List.of("notifications", "analysis_evidence", "analysis_items", "analyses", "version_documents",
 				"scholarship_documents", "scholarship_conditions", "scholarship_versions",
 				"scholarships", "student_profiles", "users")) {
 			jdbc.update("delete from " + table);
@@ -141,6 +142,31 @@ class AnalysisWorkerIntegrationTest {
 		var uncertain = json.readTree(queryResult(id, empty, "unresolved_conditions")).get(0);
 		assertThat(uncertain.path("conditionId").isNull()).isTrue();
 		assertThat(uncertain.path("reasonCode").asString()).isEqualTo("REQUIREMENTS_INCOMPLETE");
+	}
+
+	@Test
+	void notifiesConsentingOwnerOnlyForCompletedEligibleItems() throws Exception {
+		jdbc.update("update users set notification_agreed = 1 where user_id = ?", Long.valueOf(userId));
+		long eligible = addScholarship("notify-eligible", "READY");
+		addCondition(eligible, 1, "grade", "EQ", "3", "", true);
+		long ineligible = addScholarship("notify-ineligible", "READY");
+		addCondition(ineligible, 1, "grade", "EQ", "2", "", true);
+		long unresolved = addScholarship("notify-unresolved", "READY");
+		addCondition(unresolved, 1, "other", "TEXT", null, "", true);
+		long id = startAnalysis();
+
+		assertThat(worker.runNext()).isTrue();
+		execution.execute(id);
+		jdbc.update("update users set notification_agreed = 0 where user_id = ?", Long.valueOf(userId));
+		startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+
+		mockMvc.perform(get("/api/v1/users/me/notifications").header("Authorization", authorization(userId, UserRole.USER)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items.length()").value(1))
+				.andExpect(jsonPath("$.data.items[0].type").value("ELIGIBLE_SCHOLARSHIP"))
+				.andExpect(jsonPath("$.data.items[0].analysisId").value(Long.toString(id)))
+				.andExpect(jsonPath("$.data.items[0].scholarshipId").value(Long.toString(eligible)));
 	}
 
 	@Test
@@ -241,6 +267,60 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(analyses.findStatus(userId, Long.toString(id)).processedCount()).isEqualTo(cases.size());
 		targets.forEach((scholarship, testCase) -> assertThat(queryResult(id, scholarship, "eligibility_status"))
 				.as(testCase.key()).isEqualTo(testCase.expectedStatus()));
+	}
+
+	@Test
+	void comparesTheRegisteredAddressAtAnalysisSubmission() {
+		long province = addScholarship("residence-province", "READY");
+		addCondition(province, 1, "residenceAddress", "EQ", "\"경기도\"", "경기도에 1년 이상 주민등록", true);
+		long district = addScholarship("residence-district", "READY");
+		addCondition(district, 1, "residenceAddress", "EQ", "\"서울특별시 중구\"", "서울특별시 중구에 1년 이상 주민등록", true);
+		String fixture = PROFILE.replace("\"residence\":null", """
+				"residence":{"status":"REGISTERED","sidoCode":"41","sigunguCode":"41135"}
+				""");
+		var profile = profiles.save(userId, json.readValue(fixture, StudentProfileSaveRequest.class)).profile();
+		long id = Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+		profiles.save(userId, json.readValue(PROFILE, StudentProfileSaveRequest.class));
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(id, province, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(id, district, "eligibility_status")).isEqualTo("INELIGIBLE");
+		var unmet = json.readTree(queryResult(id, district, "unmet_conditions")).get(0);
+		assertThat(unmet.path("actualValue").asString()).isEqualTo("경기도 성남시 분당구");
+	}
+
+	@Test
+	void comparesPinnedIncomeAndWelfareEligibility() {
+		long income = addScholarship("income-match", "READY");
+		addCondition(income, 1, "incomeBracket", "LTE", "4", "2026년 2학기 4구간 이하", true);
+		long welfare = addScholarship("welfare-required", "READY");
+		addCondition(welfare, 1, "other", "TEXT", null, "기초생활수급자", true);
+		String fixture = PROFILE.replace("\"incomeAssessment\":null", """
+				"incomeAssessment":{"status":"CALCULATED","year":2026,"semester":2,"scale":"TEN_BRACKETS","bracket":"4"}
+				""").replace("\"specialEligibility\":null", "\"specialEligibility\":\"NONE\"");
+		var profile = profiles.save(userId, json.readValue(fixture, StudentProfileSaveRequest.class)).profile();
+		long id = Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+		profiles.save(userId, json.readValue(PROFILE, StudentProfileSaveRequest.class));
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(id, income, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(id, welfare, "eligibility_status")).isEqualTo("INELIGIBLE");
+	}
+
+	@Test
+	void comparesPinnedDepartmentCodesAgainstConfiguredAnnouncementNames() {
+		long matched = addScholarship("department-matched", "READY");
+		addCondition(matched, 1, "department", "EQ", "\"컴퓨터공학과\"", "컴퓨터공학과 재학생", true);
+		long unmapped = addScholarship("department-unmapped", "READY");
+		addCondition(unmapped, 1, "department", "IN", "[\"CS\",\"미등록학과\"]", "지원 대상 학과", true);
+
+		long analysis = startAnalysis();
+		profiles.save(userId, json.readValue(PROFILE.replace("\"departmentCode\":\"CS\"", "\"departmentCode\":null"),
+				StudentProfileSaveRequest.class));
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(analysis, matched, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(analysis, unmapped, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
 	}
 
 	@Test
@@ -513,6 +593,33 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void evidenceLookupReturnsStoredAiOpinionsByCondition() throws Exception {
+		long scholarship = addScholarship("ai-evidence", "READY");
+		long id = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+		jdbc.update("update analysis_items set unresolved_conditions = ? FORMAT JSON where analysis_id = ? and scholarship_id = ?",
+				"""
+				[
+				  {"conditionId":"condition-a","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
+				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review","aiOpinion":{"status":"MET","reason":"possible",
+				    "evidence":[{"quote":"notice quote","sourceLocation":{"documentId":null,"page":null,"section":null}}]}},
+				  {"conditionId":"condition-b","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
+				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review","aiOpinion":{"status":"NEEDS_REVIEW","reason":"unknown","evidence":[]}},
+				  {"conditionId":"condition-c","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
+				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review"}
+				]
+				""", id, scholarship);
+		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", authorization(userId, UserRole.USER)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.evidenceStatus").value("UNAVAILABLE"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-a.status").value("MET"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-a.reason").value("possible"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-a.evidence[0].quote").value("notice quote"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-b.status").value("NEEDS_REVIEW"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-c").doesNotExist());
+	}
+
+	@Test
 	void returnsPinnedSourcesAndDocumentsWhenEvidenceIsUnavailable() throws Exception {
 		long scholarship = addScholarship("no-evidence", "READY");
 		long originalDocument = addDocument(scholarship, 1, "기존 원본.pdf", OriginalFileType.PDF, "a");
@@ -562,8 +669,15 @@ class AnalysisWorkerIntegrationTest {
 		setSourceText(bodyOnly, "<p>3학년&nbsp; 학생</p>");
 		addCondition(bodyOnly, 1, "grade", "EQ", "3", "3학년 학생", true);
 		long id = startAnalysis();
-		addVersion(scholarship, 2);
-		addCondition(scholarship, 2, "grade", "GTE", "5", "새 공고 조건", true);
+		var editor = users.save(User.create("admin-evidence@example.test", "test-hash",
+				UserRole.ADMIN, "관리자", clock.instant(), false));
+		mockMvc.perform(patch("/api/v1/admin/scholarships/" + scholarship)
+						.header("Authorization", authorization(editor.getId().toString(), UserRole.ADMIN))
+						.contentType("application/json").content("""
+								{"version":1,"requirements":[{"field":"grade","operator":"GTE","expectedValue":5,
+								  "description":"새 공고 조건","required":true,"sourceQuote":"새 공고 조건"}]}
+								"""))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(2));
 		assertThat(worker.runNext()).isTrue();
 		assertThat(worker.runNext()).isFalse();
 
@@ -594,6 +708,14 @@ class AnalysisWorkerIntegrationTest {
 				.andExpect(jsonPath("$.data.evidenceStatus").value("AVAILABLE"))
 				.andExpect(jsonPath("$.data.message").value(nullValue()))
 				.andExpect(jsonPath("$.data.items[*].quote", contains("3학년 학생")));
+
+		long newAnalysis = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+		mockMvc.perform(get(evidenceUrl(newAnalysis, scholarship)).header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.scholarshipVersion").value(2))
+				.andExpect(jsonPath("$.data.items").isEmpty());
+		assertThat(queryResult(newAnalysis, scholarship, "eligibility_status")).isEqualTo("INELIGIBLE");
 	}
 
 	private void setSourceText(long scholarship, String text) {

@@ -3,6 +3,10 @@ package com.f5.scholarship_backend.domain.scholarship;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
+import com.f5.scholarship_backend.domain.crawl.model.CrawledPost;
+import com.f5.scholarship_backend.domain.crawl.repository.CrawlStateRepository;
+import com.f5.scholarship_backend.domain.crawl.service.LeaseManager;
+import com.f5.scholarship_backend.domain.crawl.service.ScholarshipCollector;
 import com.f5.scholarship_backend.domain.document.client.DocumentException;
 import com.f5.scholarship_backend.domain.document.entity.ScholarshipDocument;
 import com.f5.scholarship_backend.domain.document.entity.VersionDocument;
@@ -17,21 +21,27 @@ import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipVersion;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipVersionRepository;
+import com.f5.scholarship_backend.domain.user.entity.User;
 import com.f5.scholarship_backend.domain.user.enums.UserRole;
+import com.f5.scholarship_backend.domain.user.repository.UserRepository;
 import com.f5.scholarship_backend.global.security.JwtTokenProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:adminScholarshipTest")
@@ -50,12 +60,16 @@ class AdminScholarshipApiIntegrationTest {
 	@Autowired private ScholarshipConditionRepository conditions;
 	@Autowired private ScholarshipDocumentRepository documents;
 	@Autowired private VersionDocumentRepository links;
+	@Autowired private UserRepository users;
+	@Autowired private ScholarshipCollector collector;
+	@Autowired private CrawlStateRepository crawlState;
+	@Autowired private LeaseManager leases;
 	@MockitoBean private OriginalDocumentAccess access;
 
 	@AfterEach
 	void cleanFixtures() {
 		for (String table : List.of("scholarship_conditions", "version_documents", "scholarship_documents",
-				"scholarship_versions", "scholarships")) {
+				"scholarship_versions", "scholarship_crawl_state", "scholarships", "users")) {
 			jdbc.update("delete from " + table);
 		}
 	}
@@ -143,6 +157,47 @@ class AdminScholarshipApiIntegrationTest {
 	}
 
 	@Test
+	void studentsSeeTheLatestDetailAndOriginalsWithoutAdminProcessingErrors() throws Exception {
+		long id = create("student-detail", "이전 공고", "FAILED");
+		version(id, 2, "최신 공고");
+		condition(id, 1, "예전 조건", "2");
+		var latestCondition = condition(id, 2, "최신 조건", "3");
+		document(id, 1, "이전 원본.pdf", "f");
+		long latestDocument = document(id, 2, "최신 원본.pdf", "a");
+		var path = "/api/v1/scholarships/" + id;
+		var student = token(UserRole.USER);
+
+		mvc.perform(get(path).header("Authorization", student)).andExpect(status().isOk())
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(jsonPath("$.meta.requestId").isString())
+				.andExpect(jsonPath("$.data.scholarshipId").value(Long.toString(id)))
+				.andExpect(jsonPath("$.data.title").value("최신 공고"))
+				.andExpect(jsonPath("$.data.version").value(2))
+				.andExpect(jsonPath("$.data.processingStatus").value("FAILED"))
+				.andExpect(jsonPath("$.data.sourceUrl").value("https://example.test/version/2"))
+				.andExpect(jsonPath("$.data.requirements.length()").value(1))
+				.andExpect(jsonPath("$.data.requirements[0].conditionId").value(latestCondition.getConditionId()))
+				.andExpect(jsonPath("$.data.documents.length()").value(1))
+				.andExpect(jsonPath("$.data.documents[0].documentId").value(Long.toString(latestDocument)))
+				.andExpect(jsonPath("$.data.documents[0].bucket").doesNotExist())
+				.andExpect(jsonPath("$.data.documents[0].key").doesNotExist())
+				.andExpect(jsonPath("$.data.processingError").doesNotExist());
+
+		long pending = create("student-pending", "수집만 완료", "PENDING");
+		mvc.perform(get("/api/v1/scholarships/" + pending).header("Authorization", student))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.processingStatus").value("PENDING"))
+				.andExpect(jsonPath("$.data.applicationEndAt").value(nullValue()))
+				.andExpect(jsonPath("$.data.requirements").isEmpty())
+				.andExpect(jsonPath("$.data.documents").isEmpty());
+		mvc.perform(get(path)).andExpect(status().isUnauthorized());
+		mvc.perform(get(path).header("Authorization", token(UserRole.ADMIN))).andExpect(status().isForbidden());
+		for (String missing : List.of("0", "not-an-id", Long.toString(Long.MAX_VALUE))) {
+			mvc.perform(get("/api/v1/scholarships/" + missing).header("Authorization", student))
+					.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+		}
+	}
+
+	@Test
 	void signsLinkedOriginalsEvenIfTheScholarshipProcessingFailed() throws Exception {
 		long id = create("failed-access", "추출 실패 공고", "FAILED");
 		long original = document(id, 1, "원본.pdf", "d");
@@ -160,6 +215,181 @@ class AdminScholarshipApiIntegrationTest {
 		mvc.perform(get(documentPath(id, original)).header("Authorization", admin))
 				.andExpect(status().isServiceUnavailable())
 				.andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+	}
+
+	@Test
+	void editsTheLatestVersionAndPreservesOriginalLinksAndPriorConditions() throws Exception {
+		long id = create("edit", "이전 제목", "READY");
+		var editor = users.save(User.create("patch-admin@example.test", "hash", UserRole.ADMIN, "관리자", COLLECTED, false));
+		String admin = "Bearer " + tokens.createAccessToken(editor.getId().toString(), UserRole.ADMIN);
+		long original = document(id, 1, "원본.pdf", "e");
+		var kept = condition(id, 1, "기존 조건", "2");
+		var removed = condition(id, 1, "제외할 기존 조건", "4");
+		jdbc.update("update scholarship_versions set organization = '이전 기관', requirements_complete = 1 "
+				+ "where scholarship_id = ? and version = 1", id);
+
+		update(id, admin, """
+				{"version":1,"title":"정정 공고","organization":null,"requirements":[
+				  {"conditionId":"%s","field":"grade","operator":"GTE","expectedValue":3,
+				   "description":"수정한 조건","required":true,"sourceQuote":"기존 조건"},
+				  {"field":"other","operator":"TEXT","expectedValue":null,
+				   "description":"추천서 확인","required":true,"sourceQuote":null}
+				]}
+				""".formatted(kept.getConditionId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(2))
+				.andExpect(jsonPath("$.data.title").value("정정 공고"))
+				.andExpect(jsonPath("$.data.organization").value(nullValue()))
+				.andExpect(jsonPath("$.data.processingStatus").value("READY"))
+				.andExpect(jsonPath("$.data.documents[0].documentId").value(Long.toString(original)))
+				.andExpect(jsonPath("$.data.requirements.length()").value(2));
+
+		var revision = versions.findById(new ScholarshipVersion.Key(id, 2)).orElseThrow();
+		assertThat(revision.getOrigin()).isEqualTo("ADMIN");
+		assertThat(revision.getChangedByUserId()).isEqualTo(editor.getId());
+		assertThat(revision.getSourceText()).isEqualTo("<p>공고 본문</p>");
+		assertThat(revision.getRequirementsComplete()).isTrue();
+		assertThat(conditions.findByScholarshipIdAndVersionOrderByConditionId(id, 1))
+				.extracting(ScholarshipCondition::getConditionId)
+				.containsExactlyInAnyOrder(kept.getConditionId(), removed.getConditionId());
+		assertThat(conditions.findByScholarshipIdAndVersionOrderByConditionId(id, 2))
+				.filteredOn(condition -> condition.getConditionId().equals(kept.getConditionId()))
+				.singleElement().satisfies(condition -> assertThat(condition.getExpectedValue()).isEqualTo("3"));
+		assertThat(links.existsById(new VersionDocument.Key(id, 1, original))).isTrue();
+		update(id, admin, """
+				{"version":1,"title":"오래된 요청"}
+				""").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+
+		update(id, admin, """
+				{"version":2,"requirements":[]}
+				""").andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(3))
+				.andExpect(jsonPath("$.data.requirements").isEmpty());
+		assertThat(versions.findById(new ScholarshipVersion.Key(id, 3)).orElseThrow().getRequirementsComplete()).isFalse();
+
+		update(id, admin, """
+				{"version":3,"requirements":[{"field":"grade","operator":"GTE","expectedValue":3,
+				 "description":"3학년 이상","required":true,"sourceQuote":null}]}
+				""").andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(4));
+		assertThat(versions.findById(new ScholarshipVersion.Key(id, 4)).orElseThrow().getRequirementsComplete()).isTrue();
+	}
+
+	@Test
+	void keepsTheVersionForIdenticalEditsAndRejectsInvalidPatchesAsAWhole() throws Exception {
+		long id = create("patch-validation", "공고 제목", "FAILED");
+		var condition = condition(id, 1, "기존 조건", "2");
+		var admin = token(UserRole.ADMIN);
+		update(id, admin, """
+				{"version":1,"title":"공고 제목","requirements":[
+				  {"conditionId":"%s","field":"grade","operator":"GTE","expectedValue":2.0,
+				   "description":"기존 조건","required":true,"sourceQuote":"기존 조건"}]}
+				""".formatted(condition.getConditionId())).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(1))
+				.andExpect(jsonPath("$.data.processingStatus").value("FAILED"));
+
+		jdbc.update("update scholarship_versions set application_start_at = ? where scholarship_id = ?",
+				java.sql.Timestamp.from(COLLECTED), id);
+		update(id, null, "{\"version\":1,\"title\":\"정정\"}").andExpect(status().isUnauthorized());
+		update(id, token(UserRole.USER), "{\"version\":1,\"title\":\"정정\"}").andExpect(status().isForbidden());
+		String item = """
+				{"conditionId":"%s","field":"grade","operator":"GTE","expectedValue":2,
+				 "description":"기존 조건","required":true,"sourceQuote":"기존 조건"}
+				""".formatted(condition.getConditionId());
+		for (String body : List.of(
+				"{\"title\":\"정정\"}", "{\"version\":1}", "{\"version\":1,\"title\":null}",
+				"{\"version\":1,\"sourceUrl\":null}", "{\"version\":1,\"requirements\":null}",
+				"{\"version\":1,\"applicationEndAt\":\"2026-11-19T09:00:00Z\"}",
+				"{\"version\":1,\"requirements\":[" + item + "," + item + "]}",
+				"{\"version\":1,\"requirements\":[" + item.replace(condition.getConditionId(), "foreign-id") + "]}",
+				"{\"version\":1,\"title\":\"저장하면 안 됨\",\"requirements\":["
+						+ item.replace("\"expectedValue\":2", "\"expectedValue\":\"2\"") + "]}")) {
+			update(id, admin, body).andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+		}
+		mvc.perform(get(ROOT + "/" + id).header("Authorization", admin)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(1)).andExpect(jsonPath("$.data.title").value("공고 제목"));
+	}
+
+	@Test
+	void preservesUnrecordedCompletenessWhenConditionsAreOmitted() throws Exception {
+		long id = create("unrecorded", "기존 공고", "PENDING");
+		var editor = users.save(User.create("unrecorded-admin@example.test", "hash", UserRole.ADMIN, "관리자", COLLECTED, false));
+		String admin = "Bearer " + tokens.createAccessToken(editor.getId().toString(), UserRole.ADMIN);
+
+		update(id, admin, """
+				{"version":1,"title":"수정 공고"}
+				""").andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(2))
+				.andExpect(jsonPath("$.data.processingStatus").value("PENDING"));
+		assertThat(versions.findById(new ScholarshipVersion.Key(id, 2)).orElseThrow().getRequirementsComplete()).isNull();
+
+		update(id, admin, """
+				{"version":2,"requirements":[]}
+				""").andExpect(status().isOk()).andExpect(jsonPath("$.data.version").value(3));
+		assertThat(versions.findById(new ScholarshipVersion.Key(id, 3)).orElseThrow().getRequirementsComplete()).isFalse();
+	}
+
+	@Test
+	void matchesConditionsWithoutIdsOnceAfterReservingExplicitIds() throws Exception {
+		long id = create("patch-without-ids", "기존 공고", "READY");
+		var first = condition(id, 1, "기존 조건", "2");
+		var second = condition(id, 1, "다른 조건", "3");
+		var editor = users.save(User.create("matching-admin@example.test", "hash", UserRole.ADMIN, "관리자", COLLECTED, false));
+		String admin = "Bearer " + tokens.createAccessToken(editor.getId().toString(), UserRole.ADMIN);
+		String firstWithoutId = """
+				{"field":"grade","operator":"GTE","expectedValue":2.0,"description":"기존 조건",
+				 "required":true,"sourceQuote":"기존 조건"}
+				""";
+		String secondWithId = """
+				{"conditionId":"%s","field":"grade","operator":"GTE","expectedValue":3,"description":"다른 조건",
+				 "required":true,"sourceQuote":"다른 조건"}
+				""".formatted(second.getConditionId());
+
+		update(id, admin, """
+				{"version":1,"requirements":[%s,%s]}
+				""".formatted(firstWithoutId, secondWithId)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(1));
+		update(id, admin, """
+				{"version":1,"title":"수정 공고","requirements":[%s,%s]}
+				""".formatted(firstWithoutId, secondWithId)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(2));
+		assertThat(conditions.findByScholarshipIdAndVersionOrderByConditionId(id, 2))
+				.extracting(ScholarshipCondition::getConditionId)
+				.containsExactlyInAnyOrder(first.getConditionId(), second.getConditionId());
+
+		update(id, admin, """
+				{"version":2,"requirements":[%s,%s]}
+				""".formatted(firstWithoutId, firstWithoutId)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.version").value(3));
+	}
+
+	@Test
+	void holdsChangedCrawlSourceAfterAnAdminEdit() throws Exception {
+		var editor = users.save(User.create("crawl-admin@example.test", "hash", UserRole.ADMIN, "관리자", COLLECTED, false));
+		String owner = leases.acquire();
+		assertThat(owner).isNotNull();
+		try {
+			var url = URI.create("https://example.test/notice/edited");
+			var first = new CrawledPost("edited", url, "기존 공고", "<p>원문</p>", null, List.of());
+			assertThat(collector.collect(first, owner)).isEqualTo("COLLECTED");
+			long id = jdbc.queryForObject("select scholarship_id from scholarships where source_post_key = 'edited'", Long.class);
+			update(id, "Bearer " + tokens.createAccessToken(editor.getId().toString(), UserRole.ADMIN),
+					"{\"version\":1,\"title\":\"관리자 수정본\"}").andExpect(status().isOk());
+			assertThat(collector.collect(first, owner)).isEqualTo("SKIPPED");
+			var changed = new CrawledPost("edited", url, "바뀐 원문", "<p>변경 본문</p>", null, List.of());
+			assertThat(collector.collect(changed, owner)).isEqualTo("HELD");
+			assertThat(crawlState.findById(id).orElseThrow().isRequiresReview()).isTrue();
+			assertThat(versions.findFirstByScholarshipIdOrderByVersionDesc(id).orElseThrow())
+					.satisfies(latest -> {
+						assertThat(latest.getVersion()).isEqualTo(2);
+						assertThat(latest.getTitle()).isEqualTo("관리자 수정본");
+					});
+		} finally {
+			leases.release(owner);
+		}
+	}
+
+	private ResultActions update(long id, String authorization, String body) throws Exception {
+		var request = patch(ROOT + "/" + id).contentType(MediaType.APPLICATION_JSON).content(body);
+		return mvc.perform(authorization == null ? request : request.header("Authorization", authorization));
 	}
 
 	private long create(String key, String title, String status) {

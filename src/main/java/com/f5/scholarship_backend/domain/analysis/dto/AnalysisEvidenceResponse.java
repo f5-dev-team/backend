@@ -1,6 +1,7 @@
 package com.f5.scholarship_backend.domain.analysis.dto;
 
 import java.util.List;
+import java.util.Map;
 import com.f5.scholarship_backend.domain.analysis.enums.EvidenceStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -12,6 +13,7 @@ public record AnalysisEvidenceResponse(
 		String sourceUrl,
 		List<Document> documents,
 		List<Evidence> items,
+		Map<String, AiOpinion> aiOpinions,
 		@Schema(nullable = true) String message
 ) {
 	public record Document(String documentId, String fileName, String fileType) { }

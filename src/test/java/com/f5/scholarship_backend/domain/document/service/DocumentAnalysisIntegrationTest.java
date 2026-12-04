@@ -19,10 +19,15 @@ import com.f5.scholarship_backend.domain.document.enums.OriginalFileType;
 import com.f5.scholarship_backend.domain.document.model.StoredAttachment;
 import com.f5.scholarship_backend.domain.document.repository.ScholarshipDocumentRepository;
 import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepository;
+import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipUpdateRequest;
 import com.f5.scholarship_backend.domain.scholarship.entity.Scholarship;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipVersion;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipVersionRepository;
+import com.f5.scholarship_backend.domain.scholarship.service.AdminScholarshipService;
+import com.f5.scholarship_backend.domain.user.entity.User;
+import com.f5.scholarship_backend.domain.user.enums.UserRole;
+import com.f5.scholarship_backend.domain.user.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -54,12 +59,14 @@ class DocumentAnalysisIntegrationTest {
 	@Autowired private VersionDocumentRepository documentLinks;
 	@Autowired private JdbcTemplate jdbc;
 	@Autowired private JsonMapper json;
+	@Autowired private AdminScholarshipService adminScholarships;
+	@Autowired private UserRepository users;
 	@MockitoBean private DocumentAnalysisClient client;
 
 	@AfterEach
 	void clean() {
 		for (String table : List.of("scholarship_conditions", "version_documents", "scholarship_documents",
-				"scholarship_versions", "scholarship_crawl_state", "scholarships")) {
+				"scholarship_versions", "scholarship_crawl_state", "scholarships", "users")) {
 			jdbc.update("delete from " + table);
 		}
 	}
@@ -126,9 +133,9 @@ class DocumentAnalysisIntegrationTest {
 		long scholarship = createScholarship("stale-result", "[]");
 		when(client.submit(any())).thenReturn(new Accepted("doc-501", "PROCESSING"));
 		when(client.read("doc-501")).thenAnswer(call -> {
-			versions.save(new ScholarshipVersion(scholarship, 2, "관리자 수정본", "https://example.test/new",
-					"정정 본문", "[]", Instant.now()));
-			jdbc.update("update scholarship_versions set origin = 'ADMIN' where scholarship_id = ? and version = 2", scholarship);
+			var editor = users.save(User.create("ai-admin@example.test", "hash", UserRole.ADMIN, "관리자", Instant.now(), false));
+			var patch = AdminScholarshipUpdateRequest.parse(json.readTree("{\"version\":1,\"title\":\"관리자 수정본\"}"));
+			adminScholarships.update(Long.toString(scholarship), patch, editor.getId());
 			return result(scholarship, 1, 200L);
 		});
 		worker.runOnce();
@@ -136,7 +143,7 @@ class DocumentAnalysisIntegrationTest {
 		worker.runOnce();
 		worker.runOnce();
 
-		assertThat(status(scholarship)).isEqualTo("PROCESSING");
+		assertThat(status(scholarship)).isEqualTo("PENDING");
 		assertThat(conditionCount(scholarship)).isZero();
 		assertThat(versions.findById(new ScholarshipVersion.Key(scholarship, 2)).orElseThrow().getTitle())
 				.isEqualTo("관리자 수정본");

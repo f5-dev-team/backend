@@ -2,6 +2,7 @@ package com.f5.scholarship_backend.domain.scholarship.entity;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.Objects;
 import java.util.UUID;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
@@ -52,6 +53,20 @@ public class ScholarshipCondition implements Persistable<ScholarshipCondition.Ke
 		this.sourceDocumentId = sourceDocumentId;
 		this.sourcePage = sourcePage;
 		this.sourceSection = sourceSection;
+	}
+
+	public ScholarshipCondition copyTo(int nextVersion) {
+		return revise(nextVersion, fieldName, operator, expectedValue, description, required, sourceQuote, gpaScale);
+	}
+
+	public ScholarshipCondition revise(int nextVersion, String field, String operator, String expected, String description,
+			boolean required, String quote, BigDecimal scale) {
+		boolean sameEvidence = Objects.equals(quote, sourceQuote);
+		var revision = new ScholarshipCondition(scholarshipId, nextVersion, field, operator, expected, description,
+				required, quote, scale, sameEvidence ? sourceDocumentId : null, sameEvidence ? sourcePage : null,
+				sameEvidence ? sourceSection : null);
+		revision.conditionId = conditionId;
+		return revision;
 	}
 
 	@Override

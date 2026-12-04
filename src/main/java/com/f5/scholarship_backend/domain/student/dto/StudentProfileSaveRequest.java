@@ -34,7 +34,13 @@ public record StudentProfileSaveRequest(
 		@JsonProperty(required = true) Gender gender
 ) {
 	public enum IncomeStatus { CALCULATED, NOT_CALCULATED, UNKNOWN }
-	public enum IncomeScale { TEN_BRACKETS, FIVE_GROUPS }
+	public enum IncomeScale {
+		TEN_BRACKETS, FIVE_GROUPS;
+
+		public static IncomeScale forYear(int year) {
+			return year < 2027 ? TEN_BRACKETS : FIVE_GROUPS;
+		}
+	}
 	public enum SpecialEligibility { BASIC_LIVELIHOOD, NEAR_POOR, NONE, UNKNOWN }
 	public enum ResidenceStatus { REGISTERED, NOT_REGISTERED, UNKNOWN }
 
@@ -57,9 +63,8 @@ public record StudentProfileSaveRequest(
 			if (year == null || scale == null || bracket == null) {
 				return false;
 			}
-			return year < 2027
-					? scale == IncomeScale.TEN_BRACKETS && bracket.matches("[1-9]|10")
-					: scale == IncomeScale.FIVE_GROUPS && bracket.matches("[가나다라마]");
+			return scale == IncomeScale.forYear(year) && (scale == IncomeScale.TEN_BRACKETS
+					? bracket.matches("[1-9]|10") : bracket.matches("[가나다라마]"));
 		}
 	}
 

@@ -4,8 +4,10 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -19,6 +21,9 @@ import com.f5.scholarship_backend.domain.matching.model.ConditionEvaluation;
 import com.f5.scholarship_backend.domain.matching.service.EligibilityEvaluator;
 import com.f5.scholarship_backend.domain.matching.service.NumericConditionMatcher;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
+import com.f5.scholarship_backend.domain.student.config.ResidenceCodeCatalog;
+import com.f5.scholarship_backend.domain.student.config.StudentProfileProperties;
+import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest.SpecialEligibility;
 import com.f5.scholarship_backend.domain.student.enums.EnrollmentStatus;
 import com.f5.scholarship_backend.domain.student.enums.Gender;
 import org.springframework.stereotype.Component;
@@ -30,6 +35,13 @@ class AnalysisResultEvaluator {
 	private static final BigDecimal GPA_MAX = new BigDecimal("4.5");
 	private static final String DECIMAL = "[0-9]+(?:\\.[0-9]+)?";
 	private static final String AGE = "age";
+	private static final String DEPARTMENT = "department";
+	private static final String INCOME_BRACKET = "incomeBracket";
+	private static final String RESIDENCE = "residenceAddress";
+	private static final Pattern SIMPLE_DEPARTMENT_TARGET = Pattern.compile(
+			"(?U)\\s*(?:(?:지원\\s*대상(?:\\s*학과)?|대상\\s*학과|학과)\\s*[:：]\\s*)?"
+			+ "(?<names>.+?)(?:\\s*(?:소속\\s*)?(?:재학생|학생))?\\s*[.。]?\\s*");
+	private static final Pattern DEPARTMENT_ALTERNATIVES = Pattern.compile("(?U)\\s*[,，·ㆍ/]\\s*|\\s+(?:또는|혹은)\\s+");
 	private static final String VOLUNTEER_HOURS = "volunteerHours";
 	private static final BigDecimal MINUTES_PER_HOUR = BigDecimal.valueOf(60);
 	private static final BigInteger THREE = BigInteger.valueOf(3);
@@ -52,11 +64,16 @@ class AnalysisResultEvaluator {
 	private final NumericConditionMatcher matcher;
 	private final EligibilityEvaluator evaluator;
 	private final JsonMapper json;
+	private final StudentProfileProperties profileProperties;
+	private final ResidenceCodeCatalog residenceCodes;
 
-	AnalysisResultEvaluator(NumericConditionMatcher matcher, EligibilityEvaluator evaluator, JsonMapper json) {
+	AnalysisResultEvaluator(NumericConditionMatcher matcher, EligibilityEvaluator evaluator, JsonMapper json,
+			StudentProfileProperties profileProperties, ResidenceCodeCatalog residenceCodes) {
 		this.matcher = matcher;
 		this.evaluator = evaluator;
 		this.json = json;
+		this.profileProperties = profileProperties;
+		this.residenceCodes = residenceCodes;
 	}
 
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
@@ -66,11 +83,20 @@ class AnalysisResultEvaluator {
 		var unmet = new ArrayList<ConditionResult>();
 		var unresolved = new ArrayList<ConditionResult>();
 		for (var condition : conditions) {
-			JsonNode actual = profile.path(VOLUNTEER_HOURS.equals(condition.getFieldName())
-					? "volunteerMinutes" : condition.getFieldName());
-			var evaluation = AGE.equals(condition.getFieldName())
-					? evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote)
-					: new EvaluatedValue(actual, evaluateCondition(condition, actual));
+			JsonNode actual = profile.path(switch (condition.getFieldName()) {
+				case VOLUNTEER_HOURS -> "volunteerMinutes";
+				case DEPARTMENT -> "departmentCode";
+				default -> condition.getFieldName();
+			});
+			var evaluation = switch (condition.getFieldName()) {
+				case AGE -> evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote);
+				case INCOME_BRACKET -> "TEXT".equals(condition.getOperator())
+						? evaluateSpecialEligibility(condition, profile.path("specialEligibility"))
+						: evaluateIncome(condition, profile.path("incomeAssessment"));
+				case RESIDENCE -> evaluateResidence(condition, profile.path("residence"));
+				case "other" -> evaluateSpecialEligibility(condition, profile.path("specialEligibility"));
+				default -> new EvaluatedValue(actual, evaluateCondition(condition, actual));
+			};
 			evaluations.add(evaluation.result());
 			var detail = evaluation.result().status() == ConditionStatus.MET ? null
 					: conditionResult(condition, evaluation);
@@ -119,12 +145,83 @@ class AnalysisResultEvaluator {
 				ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), comparison));
 	}
 
+	private EvaluatedValue evaluateResidence(ScholarshipCondition condition, JsonNode residence) {
+		var unknown = json.getNodeFactory().nullNode();
+		var expected = condition.getExpectedValue();
+		var targets = expected == null ? Set.<ResidenceCodeCatalog.Region>of()
+				: ResidenceRule.confirmedTargets(residenceCodes,
+						exactOptions(condition.getOperator(), json.readTree(expected)), condition.getSourceQuote());
+		if (targets.isEmpty()) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		var status = residence.path("status");
+		var sido = residence.path("sidoCode");
+		var sigungu = residence.path("sigunguCode");
+		if (status.isString() && "NOT_REGISTERED".equals(status.asString())
+				&& (sido.isNull() || sido.isMissingNode()) && (sigungu.isNull() || sigungu.isMissingNode())) {
+			return new EvaluatedValue(unknown, exactMatch(condition, false), "1년 이상 주민등록된 주소지가 없습니다.");
+		}
+		if (!status.isString() || !"REGISTERED".equals(status.asString())
+				|| !sido.isString() || !sigungu.isString() || !residenceCodes.contains(sido.asString(), sigungu.asString())) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+					"1년 이상 주민등록된 본인 주소지 정보가 필요합니다.");
+		}
+		var address = residenceCodes.resolve(sigungu.asString()).orElseThrow();
+		return new EvaluatedValue(json.getNodeFactory().stringNode(address.name()),
+				exactMatch(condition, targets.stream().anyMatch(region -> region.includes(address))));
+	}
+
+	private EvaluatedValue evaluateIncome(ScholarshipCondition condition, JsonNode assessment) {
+		var unknown = json.getNodeFactory().nullNode();
+		if (condition.getExpectedValue() == null) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		var parsed = IncomeRule.fromQuote(condition.getSourceQuote(), condition.getOperator(),
+				json.readTree(condition.getExpectedValue()));
+		if (parsed.isEmpty()) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		var rule = parsed.orElseThrow();
+		var bracket = assessment.path("bracket");
+		var status = assessment.path("status");
+		if (!status.isString() || !"CALCULATED".equals(status.asString()) || !bracket.isString()) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+					"공고 기준에 해당하는 학생의 소득 산정 정보가 필요합니다.");
+		}
+		var year = assessment.path("year");
+		var semester = assessment.path("semester");
+		var scale = assessment.path("scale");
+		if (!year.isIntegralNumber() || !year.canConvertToInt() || year.asInt() != rule.year()
+				|| !semester.isIntegralNumber() || !semester.canConvertToInt() || semester.asInt() != rule.semester()
+				|| !scale.isString() || !rule.scale().name().equals(scale.asString())) {
+			return new EvaluatedValue(bracket, review(condition, ConditionReason.UNSUPPORTED_RULE),
+					"공고와 학생의 소득 산정 학기 또는 구간 체계가 달라 확인이 필요합니다.");
+		}
+		Integer actual = IncomeRule.rank(bracket.asString(), rule.scale());
+		return new EvaluatedValue(bracket, actual == null ? review(condition, ConditionReason.PROFILE_VALUE_MISSING)
+				: exactMatch(condition, rule.matches(actual)));
+	}
+
+	private EvaluatedValue evaluateSpecialEligibility(ScholarshipCondition condition, JsonNode special) {
+		var unknown = json.getNodeFactory().nullNode();
+		var expected = IncomeRule.specialFromQuote(condition.getSourceQuote());
+		if (!"TEXT".equals(condition.getOperator()) || condition.getExpectedValue() != null || expected.isEmpty()) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.UNSUPPORTED_RULE));
+		}
+		if (!isEnumName(special, SpecialEligibility.values()) || "UNKNOWN".equals(special.asString())) {
+			return new EvaluatedValue(unknown, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+					"학생의 기초생활수급·차상위 자격 정보가 필요합니다.");
+		}
+		return new EvaluatedValue(special, exactMatch(condition, expected.orElseThrow().name().equals(special.asString())));
+	}
+
 	private ConditionEvaluation evaluateCondition(ScholarshipCondition condition, JsonNode actual) {
 		if ("TEXT".equals(condition.getOperator()) || condition.getExpectedValue() == null) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
 		JsonNode expected = json.readTree(condition.getExpectedValue());
 		return switch (condition.getFieldName()) {
+			case DEPARTMENT -> compareDepartment(condition, actual, expected);
 			case "grade" -> compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGrade);
 			case VOLUNTEER_HOURS -> compareVolunteerMinimum(condition, actual, expected);
 			case "cumulativeGpa", "previousSemesterGpa" -> hasConfirmedGpaScale(condition, expected)
@@ -172,18 +269,61 @@ class AnalysisResultEvaluator {
 		return ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), result);
 	}
 
+	private ConditionEvaluation compareDepartment(ScholarshipCondition condition, JsonNode actual, JsonNode expected) {
+		var options = exactOptions(condition.getOperator(), expected);
+		if (options.isEmpty()) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		var codes = new HashSet<String>();
+		for (var option : options) {
+			var code = option.isString() ? profileProperties.resolveDepartmentCode(option.asString()) : Optional.<String>empty();
+			if (code.isEmpty()) {
+				return review(condition, ConditionReason.UNSUPPORTED_RULE);
+			}
+			codes.add(code.orElseThrow());
+		}
+		String source = condition.getSourceQuote();
+		String text = source == null || source.isBlank() ? condition.getDescription() : source;
+		if (!confirmsSimpleDepartmentTarget(text, codes)) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		if (actual.isMissingNode() || actual.isNull()) {
+			return review(condition, ConditionReason.PROFILE_VALUE_MISSING);
+		}
+		if (!actual.isString() || !profileProperties.departmentMaxGrades().containsKey(actual.asString())) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		return exactMatch(condition, codes.contains(actual.asString()));
+	}
+
+	// Checking the whole statement prevents an extracted name from hiding an exception or another condition.
+	private boolean confirmsSimpleDepartmentTarget(String text, Set<String> expectedCodes) {
+		var target = SIMPLE_DEPARTMENT_TARGET.matcher(text);
+		if (!target.matches()) {
+			return false;
+		}
+		var codes = new HashSet<String>();
+		for (String name : DEPARTMENT_ALTERNATIVES.split(target.group("names"), -1)) {
+			var code = profileProperties.resolveDepartmentCode(name);
+			if (code.isEmpty()) {
+				return false;
+			}
+			codes.add(code.orElseThrow());
+		}
+		return codes.equals(expectedCodes);
+	}
+
+	private static List<JsonNode> exactOptions(String operator, JsonNode expected) {
+		return switch (operator) {
+			case "EQ" -> List.of(expected);
+			case "IN" -> expected.isArray() ? expected.valueStream().toList() : List.of();
+			default -> List.of();
+		};
+	}
+
 	private static ConditionEvaluation compareExact(ScholarshipCondition condition, JsonNode actual, JsonNode expected,
 			Predicate<JsonNode> validValue) {
-		List<JsonNode> options = new ArrayList<>();
-		switch (condition.getOperator()) {
-			case "EQ" -> options.add(expected);
-			case "IN" -> {
-				if (expected.isArray()) {
-					expected.forEach(options::add);
-				}
-			}
-			default -> { }
-		}
+		var options = exactOptions(condition.getOperator(), expected);
 		if (options.isEmpty() || options.stream().anyMatch(value -> !validValue.test(value))) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
@@ -192,6 +332,10 @@ class AnalysisResultEvaluator {
 		}
 		boolean matched = options.stream().anyMatch(option -> actual.isNumber()
 				? actual.decimalValue().compareTo(option.decimalValue()) == 0 : actual.equals(option));
+		return exactMatch(condition, matched);
+	}
+
+	private static ConditionEvaluation exactMatch(ScholarshipCondition condition, boolean matched) {
 		return new ConditionEvaluation(condition.getConditionId(), condition.isRequired(),
 				matched ? ConditionStatus.MET : ConditionStatus.NOT_MET, null,
 				matched ? null : ConditionReason.CONDITION_NOT_MET);

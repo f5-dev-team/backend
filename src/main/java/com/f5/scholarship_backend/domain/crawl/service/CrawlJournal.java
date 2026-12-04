@@ -3,11 +3,15 @@ package com.f5.scholarship_backend.domain.crawl.service;
 import java.time.Clock;
 import com.f5.scholarship_backend.domain.crawl.entity.*;
 import com.f5.scholarship_backend.domain.crawl.repository.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CrawlJournal {
+	private static final Logger LOG = LoggerFactory.getLogger(CrawlJournal.class);
+
 	private final CrawlRunRepository runs;
 	private final CrawlErrorRepository errors;
 	private final LeaseManager leases;
@@ -23,7 +27,7 @@ public class CrawlJournal {
 		leases.assertHeld(owner);
 		for (var old : runs.findByStatusAndStartedAtBefore("RUNNING", clock.instant().minusSeconds(3600))) {
 			old.finish(true, clock.instant());
-			errors.save(new CrawlError(old.getId(), "CRAWL_FETCH_FAILED", null, clock.instant()));
+			recordError(old, "CRAWL_FETCH_FAILED", null);
 		}
 		return runs.save(new CrawlRun(url, requestId, clock.instant())).getId();
 	}
@@ -51,7 +55,7 @@ public class CrawlJournal {
 		leases.assertHeld(owner);
 		var run = runs.findById(id).orElseThrow();
 		if (!run.getStatus().equals("RUNNING")) { throw new IllegalStateException("수집 실행이 종료되었습니다."); }
-		errors.save(new CrawlError(id, code, url, clock.instant()));
+		recordError(run, code, url);
 	}
 
 	/** 실패 기록과 종료를 원자적으로 처리하고 이미 완료한 실행은 유지한다. */
@@ -60,9 +64,14 @@ public class CrawlJournal {
 		leases.assertHeld(owner);
 		var run = runs.findById(id).orElseThrow();
 		if (run.getStatus().equals("RUNNING")) {
-			errors.save(new CrawlError(id, "CRAWL_FETCH_FAILED", null, clock.instant()));
+			recordError(run, "CRAWL_FETCH_FAILED", null);
 			finish(id, true, owner);
 		}
+	}
+
+	private void recordError(CrawlRun run, String code, String url) {
+		errors.save(new CrawlError(run.getId(), code, url, clock.instant()));
+		LOG.warn("크롤링 오류 기록 crawlRunId={}, requestId={}, code={}", run.getId(), run.getRequestId(), code);
 	}
 
 	/** 종료 집계와 상태를 저장한다. 이미 종료된 실행은 변경하지 않는다. */

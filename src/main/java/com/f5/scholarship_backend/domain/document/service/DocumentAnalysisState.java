@@ -70,7 +70,7 @@ class DocumentAnalysisState {
 		if (candidates.isEmpty()) {
 			return Optional.empty();
 		}
-		var scholarship = scholarships.findForDocumentAnalysis(candidates.get(0)).orElseThrow();
+		var scholarship = scholarships.findByIdForUpdate(candidates.get(0)).orElseThrow();
 		var current = latestCrawlerVersion(scholarship.getId());
 		if (current.isEmpty()) {
 			return Optional.empty();
@@ -152,7 +152,7 @@ class DocumentAnalysisState {
 	}
 
 	private Optional<Scholarship> currentClaim(Claim claim) {
-		return scholarships.findForDocumentAnalysis(claim.scholarshipId()).filter(scholarship ->
+		return scholarships.findByIdForUpdate(claim.scholarshipId()).filter(scholarship ->
 				"PROCESSING".equals(scholarship.getProcessingStatus())
 				&& Objects.equals(scholarship.getDocumentAnalysisVersion(), claim.version())
 				&& claim.reservedUntil().equals(scholarship.getDocumentAnalysisNextAt())

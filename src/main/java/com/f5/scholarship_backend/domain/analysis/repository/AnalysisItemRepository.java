@@ -64,13 +64,15 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 
 	@Query("""
 			select i.scholarshipVersion as scholarshipVersion, i.evidenceStatus as evidenceStatus,
-			       i.evidenceMessage as evidenceMessage, v.sourceUrl as sourceUrl
+			       i.evidenceMessage as evidenceMessage, v.sourceUrl as sourceUrl,
+			       i.unresolvedConditions as unresolvedConditions
 			""" + COMPLETED_RESULTS + "and i.scholarshipId = :scholarshipId")
 	Optional<EvidenceTarget> findEvidenceTarget(long analysisId, long scholarshipId);
 
 	interface EvidenceTarget {
 		int getScholarshipVersion();
 		EvidenceStatus getEvidenceStatus();
+		String getUnresolvedConditions();
 		String getEvidenceMessage();
 		String getSourceUrl();
 	}

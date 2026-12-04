@@ -17,6 +17,9 @@ spring:
 student-profile:
   department-max-grades:
     CS: ${STUDENT_PROFILE_DEPARTMENT_MAX_GRADES_CS:4}
+  department-aliases:
+    CS:
+      - 컴퓨터공학과
 
 app:
   logging:
@@ -31,6 +34,10 @@ document-analysis:
   base-url: ${FASTAPI_DOCUMENT_ANALYSIS_BASE_URL:http://localhost:8000}
   source-bucket: ${AWS_S3_BUCKET:}
   poll-delay: 2s
+
+condition-rag:
+  enabled: ${CONDITION_RAG_ENABLED:false}
+  base-url: ${FASTAPI_CONDITION_ANALYSIS_BASE_URL:${document-analysis.base-url}}
 
 analysis:
   worker:

@@ -1,8 +1,10 @@
 package com.f5.scholarship_backend.domain.scholarship.controller.docs;
 
+import java.security.Principal;
 import com.f5.scholarship_backend.domain.document.dto.DocumentAccessResponse;
 import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipDetailResponse;
 import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipListResponse;
+import com.f5.scholarship_backend.domain.scholarship.dto.AdminScholarshipUpdateRequest;
 import com.f5.scholarship_backend.global.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -45,6 +47,26 @@ public interface AdminScholarshipControllerDocs {
 	})
 	ResponseEntity<ApiResponse<AdminScholarshipDetailResponse>> getScholarship(
 			@Parameter(description = "장학금 ID", example = "1001") String scholarshipId,
+			@Parameter(hidden = true) HttpServletRequest request);
+
+	@Operation(operationId = "updateAdminScholarship", summary = "장학 공고 데이터 수정",
+			description = "현재 버전으로 공고 정보나 자격조건을 정정합니다. 생략한 필드는 유지하며 실제 변경만 새 버전으로 저장합니다.")
+	@ApiResponses({
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "수정 후 상세 정보",
+					useReturnTypeSchema = true),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "RESOURCE_NOT_FOUND",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409", description = "VERSION_CONFLICT",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem")))
+	})
+	ResponseEntity<ApiResponse<AdminScholarshipDetailResponse>> updateScholarship(
+			@Parameter(description = "장학금 ID", example = "1001") String scholarshipId,
+			AdminScholarshipUpdateRequest patch, @Parameter(hidden = true) Principal principal,
 			@Parameter(hidden = true) HttpServletRequest request);
 
 	@Operation(operationId = "getAdminScholarshipDocument", summary = "장학 공고 원본 접근 정보 조회",
