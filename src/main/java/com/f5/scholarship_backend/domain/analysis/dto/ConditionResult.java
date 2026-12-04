@@ -15,5 +15,16 @@ public record ConditionResult(
 		@Schema(nullable = true) BigDecimal gap,
 		@Schema(nullable = true) String unit,
 		ConditionReason reasonCode,
-		String message
-) { }
+		String message,
+        @Schema(nullable = true) AiOpinion aiOpinion
+) {
+    public ConditionResult(String conditionId, String field, boolean required, JsonNode actualValue,
+            String expectedDescription, BigDecimal gap, String unit, ConditionReason reasonCode, String message) {
+        this(conditionId, field, required, actualValue, expectedDescription, gap, unit, reasonCode, message, null);
+    }
+
+    public ConditionResult withOpinion(AiOpinion opinion) {
+        return new ConditionResult(conditionId, field, required, actualValue, expectedDescription, gap, unit,
+                reasonCode, message, opinion);
+    }
+}

@@ -35,6 +35,10 @@ document-analysis:
   source-bucket: ${AWS_S3_BUCKET:}
   poll-delay: 2s
 
+condition-rag:
+  enabled: ${CONDITION_RAG_ENABLED:false}
+  base-url: ${FASTAPI_CONDITION_ANALYSIS_BASE_URL:${document-analysis.base-url}}
+
 analysis:
   worker:
     enabled: ${ANALYSIS_WORKER_ENABLED:true}

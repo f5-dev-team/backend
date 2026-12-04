@@ -40,11 +40,12 @@ class AnalysisExecution {
 	private final AnalysisResultEvaluator evaluator;
 	private final JsonMapper json;
 	private final Clock clock;
+	private final ConditionRag rag;
 	private final NotificationGenerationService notifications;
 
 	AnalysisExecution(AnalysisJobRepository jobs, AnalysisItemRepository items,
 			AnalysisEvidenceRepository evidence, ScholarshipConditionRepository conditions, AnalysisResultEvaluator evaluator,
-			JsonMapper json, Clock clock, NotificationGenerationService notifications) {
+			JsonMapper json, Clock clock, NotificationGenerationService notifications, ConditionRag rag) {
 		this.jobs = jobs;
 		this.items = items;
 		this.evidence = evidence;
@@ -52,6 +53,7 @@ class AnalysisExecution {
 		this.evaluator = evaluator;
 		this.json = json;
 		this.clock = clock;
+		this.rag = rag;
 		this.notifications = notifications;
 	}
 
@@ -66,6 +68,7 @@ class AnalysisExecution {
 	/** Hold the job lock while writing results and publish COMPLETED in the same commit. */
 	@Transactional(timeout = EXECUTION_TIMEOUT_SECONDS)
 	public void execute(long id) {
+		long ragDeadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
 		var job = jobs.findForExecution(id).orElseThrow();
 		if (job.getStatus() != AnalysisStatus.RUNNING) {
 			return;
@@ -89,6 +92,8 @@ class AnalysisExecution {
 			Predicate<ScholarshipCondition> verifiedBodyQuote = condition -> isVerifiedBodyQuote(condition, body);
 			var result = evaluator.evaluate(profile, requirements, requirementsComplete,
 					job.getCreatedAt(), target.getStartAt(), target.getEndAt(), verifiedBodyQuote);
+			var unresolved = rag.enrich(item.getId().scholarshipId(), target.getVersion(), profile, requirements,
+					result.unresolved(), body, ragDeadline);
 			var sources = evidenceFor(target, result.evidence(), verifiedBodyQuote);
 			EvidenceStatus evidenceStatus = EvidenceStatus.UNAVAILABLE;
 			if (!sources.isEmpty()) {
@@ -101,7 +106,7 @@ class AnalysisExecution {
 			}
 			String periodMessage = result.period() == ApplicationPeriodStatus.UNKNOWN ? "공고에서 신청 기간을 확인해 주세요." : null;
 			item.complete(result.status(), result.period(), periodMessage, json.writeValueAsString(result.reasons()),
-					json.writeValueAsString(result.unmet()), json.writeValueAsString(result.unresolved()),
+					json.writeValueAsString(result.unmet()), json.writeValueAsString(unresolved),
 					evidenceStatus, laterOf(now(), job.getStartedAt()));
 		}
 		job.complete(now());
