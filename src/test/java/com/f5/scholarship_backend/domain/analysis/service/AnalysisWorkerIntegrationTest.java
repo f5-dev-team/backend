@@ -593,6 +593,33 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void evidenceLookupReturnsStoredAiOpinionsByCondition() throws Exception {
+		long scholarship = addScholarship("ai-evidence", "READY");
+		long id = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+		jdbc.update("update analysis_items set unresolved_conditions = ? FORMAT JSON where analysis_id = ? and scholarship_id = ?",
+				"""
+				[
+				  {"conditionId":"condition-a","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
+				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review","aiOpinion":{"status":"MET","reason":"possible",
+				    "evidence":[{"quote":"notice quote","sourceLocation":{"documentId":null,"page":null,"section":null}}]}},
+				  {"conditionId":"condition-b","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
+				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review","aiOpinion":{"status":"NEEDS_REVIEW","reason":"unknown","evidence":[]}},
+				  {"conditionId":"condition-c","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
+				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review"}
+				]
+				""", id, scholarship);
+		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", authorization(userId, UserRole.USER)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.evidenceStatus").value("UNAVAILABLE"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-a.status").value("MET"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-a.reason").value("possible"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-a.evidence[0].quote").value("notice quote"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-b.status").value("NEEDS_REVIEW"))
+				.andExpect(jsonPath("$.data.aiOpinions.condition-c").doesNotExist());
+	}
+
+	@Test
 	void returnsPinnedSourcesAndDocumentsWhenEvidenceIsUnavailable() throws Exception {
 		long scholarship = addScholarship("no-evidence", "READY");
 		long originalDocument = addDocument(scholarship, 1, "기존 원본.pdf", OriginalFileType.PDF, "a");

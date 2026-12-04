@@ -8,6 +8,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.LinkedHashMap;
+import com.f5.scholarship_backend.domain.analysis.dto.AiOpinion;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisCreateResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisEvidenceResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisEvidenceResponse.Document;
@@ -162,8 +164,16 @@ public class AnalysisService {
 				case UNAVAILABLE -> "상세 원문 근거는 현재 제공할 수 없습니다.";
 			};
 		}
+		var aiOpinions = new LinkedHashMap<String, AiOpinion>();
+		if (target.getUnresolvedConditions() != null) {
+			for (var condition : json.readValue(target.getUnresolvedConditions(), CONDITIONS_TYPE)) {
+				if (condition.conditionId() != null && condition.aiOpinion() != null) {
+					aiOpinions.put(condition.conditionId(), condition.aiOpinion());
+				}
+			}
+		}
 		return new AnalysisEvidenceResponse(job.getId().toString(), Long.toString(id), version, status,
-				target.getSourceUrl(), documents, results, message);
+				target.getSourceUrl(), documents, results, aiOpinions, message);
 	}
 
 	private AnalysisJob findCompletedOwnedJob(String userId, String analysisId) {

@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 import com.f5.scholarship_backend.domain.analysis.dto.AiOpinion;
 import com.f5.scholarship_backend.domain.analysis.dto.ConditionResult;
 import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepository;
@@ -20,6 +21,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 class ConditionRag {
+    private static final Pattern WHITESPACE = Pattern.compile("[\\p{Z}\\s]+");
     private final boolean enabled;
     private final URI endpoint;
     private final JsonMapper json;
@@ -69,11 +71,14 @@ class ConditionRag {
                         || r.evidence() == null || (r.evidence().isEmpty() && r.status() != ConditionStatus.NEEDS_REVIEW)) return unresolved;
                 for (var citation : r.evidence()) {
                     var location = citation.sourceLocation();
-                    if (location == null || citation.quote() == null || citation.quote().isBlank()
+                    if (location == null || citation.quote() == null
                             || (location.page() != null && location.page() < 1)) return unresolved;
+                    String quote = WHITESPACE.matcher(citation.quote()).replaceAll(" ").strip();
+                    if (quote.isEmpty()) return unresolved;
                     if (location.documentId() == null) {
-                        if (!body.contains(citation.quote().replaceAll("[\\p{Z}\\s]+", " ").strip())) return unresolved;
+                        if (!body.contains(quote)) return unresolved;
                     } else {
+                        // FastAPI verifies the extracted attachment text. Check ownership of its citation here.
                         if (linked == null) linked = documents.findDocumentMetadata(id, version).stream()
                                 .map(d -> d.getDocumentId().toString()).collect(Collectors.toSet());
                         if (!linked.contains(location.documentId())) return unresolved;
