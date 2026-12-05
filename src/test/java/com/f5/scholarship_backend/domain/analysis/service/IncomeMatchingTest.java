@@ -70,7 +70,7 @@ class IncomeMatchingTest {
 
 	private AnalysisResultEvaluator.Result evaluate(String profile, String field, String operator, String expected, String quote) {
 		var condition = new ScholarshipCondition(1, 1, field, operator, expected, quote, true, quote, null, null, null, null);
-		return evaluator.evaluate(json.readTree(profile), List.of(condition), true, Instant.EPOCH, null, null, ignored -> false);
+		return evaluator.evaluate(json.readTree(profile), List.of(condition), true, Instant.EPOCH, null, null, null, ignored -> false);
 	}
 
 	private static void assertResult(AnalysisResultEvaluator.Result result, EligibilityStatus status, ConditionReason reason) {
