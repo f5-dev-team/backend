@@ -12,15 +12,23 @@ import com.f5.scholarship_backend.domain.document.config.FileProperties;
 
 @Component
 public class GachonAttachmentDownloader implements AttachmentDownloader {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(GachonAttachmentDownloader.class);
     private final CrawlProperties crawl;
+    private final CurlCrawlTransport curl;
     private final FileProperties files;
     private final HttpClient client;
     private final CrawlRequestThrottle throttle;
     public GachonAttachmentDownloader(CrawlProperties crawl, FileProperties files) {
         this(crawl, files, new CrawlRequestThrottle(crawl));
     }
-    @org.springframework.beans.factory.annotation.Autowired
     public GachonAttachmentDownloader(CrawlProperties crawl, FileProperties files, CrawlRequestThrottle throttle) {
+        this(crawl, files, throttle, new CurlCrawlTransport(false));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    GachonAttachmentDownloader(CrawlProperties crawl, FileProperties files, CrawlRequestThrottle throttle,
+            CurlCrawlTransport curl) {
+        this.curl = curl;
         this.crawl = crawl; this.files = files; this.throttle = throttle;
         client = HttpClient.newBuilder().connectTimeout(crawl.connectTimeout()).followRedirects(HttpClient.Redirect.NEVER).build();
     }
@@ -34,10 +42,14 @@ public class GachonAttachmentDownloader implements AttachmentDownloader {
             try {
                 if (Thread.currentThread().isInterrupted()) { throw DocumentException.download(); }
                 throttle.await();
+                String accept = "application/pdf, application/x-hwp, application/octet-stream";
                 var request = HttpRequest.newBuilder(uri).timeout(files.downloadTimeout())
-                        .header("User-Agent", "F5-ScholarshipCrawler/1.0").header("Accept", "application/pdf, application/x-hwp, application/octet-stream")
+                        .header("User-Agent", "F5-ScholarshipCrawler/1.0").header("Accept", accept)
                         .GET().build();
-                var response = receive(request);
+                var response = curl.enabled()
+                        ? curl.get(uri, accept, crawl.connectTimeout(), files.downloadTimeout(),
+                                files.maxFileBytes(), DocumentException::limitExceeded)
+                        : CurlCrawlTransport.Response.from(receive(request));
                 /* 응답 전체 수신은 receive에서 시간·크기를 제한한다. */
                 int status = response.statusCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
@@ -50,6 +62,7 @@ public class GachonAttachmentDownloader implements AttachmentDownloader {
                     return response.body();
                 }
                 if (attempt == 2 || (status != 408 && status != 429 && (status < 500 || status > 599))) {
+                    LOG.warn("Crawler attachment request failed: httpStatus={}", status);
                     throw DocumentException.download();
                 }
                 long delay = attempt == 0 ? 5 : 15;
@@ -61,7 +74,10 @@ public class GachonAttachmentDownloader implements AttachmentDownloader {
             } catch (InterruptedException failure) {
                 Thread.currentThread().interrupt(); throw DocumentException.download();
             } catch (java.io.IOException failure) {
-                if (attempt == 2 || Thread.currentThread().isInterrupted()) { throw DocumentException.download(); }
+                if (attempt == 2 || Thread.currentThread().isInterrupted()) {
+                    LOG.warn("Crawler attachment request failed: reason={}", CurlCrawlTransport.failureReason(failure));
+                    throw DocumentException.download();
+                }
                 try { sleep(Duration.ofSeconds(attempt == 0 ? 5 : 15)); }
                 catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw DocumentException.download(); }
             }

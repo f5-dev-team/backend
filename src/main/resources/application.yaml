@@ -46,6 +46,7 @@ analysis:
 
 crawler:
   enabled: ${CRAWLER_ENABLED:false}
+  curl-enabled: ${CRAWLER_CURL_ENABLED:false}
   board-url: https://www.gachon.ac.kr/bbs/kor/478/artclList.do
   cron: '0 0 9,18 * * *'
   zone: Asia/Seoul
