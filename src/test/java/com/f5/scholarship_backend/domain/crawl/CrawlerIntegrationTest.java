@@ -112,6 +112,25 @@ class CrawlerIntegrationTest {
 		assertThat(run.getDiscoveredCount()).isZero();
 		assertThat(errors.count()).isPositive();
 	}
+	@Test void scansAnotherPageWhenRecentPostCanAppearAfterOldPosts() {
+		String today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString().replace('-', '.');
+		var board = properties.boardUrl();
+		when(client.get(URI.create(board + "?page=1"))).thenReturn(
+				"<table>" + row(1001, "2020.01.01") + "</table><a href=\"javascript:page_link('2')\">2</a>");
+		when(client.get(URI.create(board + "?page=2"))).thenReturn(
+				"<table>" + row(1002, today) + "</table>");
+		when(client.get(board.resolve("/bbs/kor/478/1002/artclView.do"))).thenReturn(detail(1002));
+
+		var run = runs.findById(job.runOnce()).orElseThrow();
+		assertThat(run.getStatus()).isEqualTo("SUCCEEDED");
+		assertThat(run.getDiscoveredCount()).isEqualTo(1);
+		assertThat(run.getCollectedCount()).isEqualTo(1);
+		assertThat(scholarships.findAll()).extracting(scholarship -> scholarship.getSourcePostKey())
+				.containsExactly("478:1002");
+		assertThat(errors.count()).isZero();
+		verify(client, never()).get(board.resolve("/bbs/kor/478/1001/artclView.do"));
+	}
+
 	@Test void scanLimitIsRecordedAsIncomplete() {
 		String date = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString().replace('-', '.');
 		when(client.get(any())).thenAnswer(invocation -> {
@@ -124,8 +143,9 @@ class CrawlerIntegrationTest {
 		});
 		var run = runs.findById(job.runOnce()).orElseThrow();
 		assertThat(run.getCollectedCount()).isEqualTo(2);
+		assertThat(run.getFailedCount()).isZero();
 		assertThat(run.getStatus()).isEqualTo("PARTIAL_FAILED");
-		assertThat(errors.count()).isPositive();
+		assertThat(errors.count()).isEqualTo(1);
 	}
 	@Test void competingManagerCannotAcquireLiveLeaseButCanTakeExpiredLease() {
 		owner = leases.acquire();

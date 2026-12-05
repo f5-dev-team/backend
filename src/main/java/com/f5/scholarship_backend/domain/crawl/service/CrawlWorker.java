@@ -39,8 +39,6 @@ public class CrawlWorker {
 		var pageSignatures = new HashSet<String>();
 		boolean incomplete = false;
 		LocalDate cutoff = LocalDate.now(clock.withZone(ZoneId.of(properties.zone()))).minusDays(properties.days() - 1L);
-		LocalDate previous = null;
-		boolean descending = true;
 		try {
 			for (int page = 1; page <= properties.maxPages(); page++) {
 				checkInterrupted();
@@ -51,31 +49,36 @@ public class CrawlWorker {
 				var listing = parseHtml(requestId, uri, () -> parser.parseList(html, uri, pageNumber));
 				String signature = listing.entries().stream().map(BoardPage.Entry::postKey).distinct().sorted()
 						.reduce("", (a, b) -> a + "," + b);
-				if (!pageSignatures.add(signature)) { throw new CrawlException(); }
-				boolean allOld = true;
-				boolean hasRegular = false;
+				if (!pageSignatures.add(signature)) {
+					log.warn("Crawler list scan stopped: requestId={}, page={}, reason=REPEATED_PAGE", requestId, page);
+					incomplete = true;
+					break;
+				}
 				for (var entry : listing.entries()) {
-					if (!entry.pinned()) {
-						hasRegular = true;
-						if (previous != null && entry.date().isAfter(previous)) { descending = false; }
-						previous = entry.date();
-						if (!entry.date().isBefore(cutoff)) { allOld = false; }
+					if (entry.pinned() || !entry.date().isBefore(cutoff)) {
+						entries.putIfAbsent(entry.postKey(), entry);
 					}
-					if (entry.pinned() || !entry.date().isBefore(cutoff)) { entries.putIfAbsent(entry.postKey(), entry); }
 				}
 				journal.discover(runId, entries.size(), owner);
-				if (!listing.hasNext() || (hasRegular && allOld && descending)) { break; }
-				if (page == properties.maxPages()) { incomplete = true; }
+				if (!listing.hasNext()) { break; }
+				if (page == properties.maxPages()) {
+					log.warn("Crawler list scan stopped: requestId={}, page={}, reason=PAGE_LIMIT", requestId, page);
+					incomplete = true;
+				}
 			}
 		} catch (RuntimeException failure) {
 			checkInterrupted();
 			incomplete = true;
-			journal.error(runId, "CRAWL_FETCH_FAILED", properties.boardUrl().toString(), owner);
 		}
 		int processed = 0;
 		for (var entry : entries.values()) {
 			checkInterrupted();
-			if (processed >= properties.maxPosts()) { incomplete = true; break; }
+			if (processed >= properties.maxPosts()) {
+				log.warn("Crawler detail scan stopped: requestId={}, limit={}, reason=POST_LIMIT",
+						requestId, properties.maxPosts());
+				incomplete = true;
+				break;
+			}
 			try {
 				var html = client.get(entry.url());
 				var post = parseHtml(requestId, entry.url(), () -> parser.parseDetail(html, entry));
@@ -100,9 +103,10 @@ public class CrawlWorker {
 						log.warn("수집 후보 보류: requestId={}, postKey={}", requestId, entry.postKey());
 					}
 					if (prepared.unsupported()) {
-                        journal.error(runId, "DOCUMENT_FETCH_FAILED", entry.url().toString(), owner);
-                        journal.outcome(runId, "FAILED", owner);
-                    } else { journal.outcome(runId, outcome, owner); }
+						log.warn("Crawler attachment skipped: requestId={}, postKey={}, reason=UNSUPPORTED_FILE_TYPE",
+								requestId, post.postKey());
+					}
+					journal.outcome(runId, outcome, owner);
 				} catch (RuntimeException storageFailure) {
 					checkInterrupted();
 					String code = storageFailure instanceof DocumentException documentFailure ? documentFailure.code() : "STORAGE_FAILED";
