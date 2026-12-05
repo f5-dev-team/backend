@@ -266,6 +266,7 @@ student-profile:
       - '산업디자인전공'
     INSTRUMENTAL_MUSIC:
       - '기악전공'
+      - '기악과'
     VOCAL_MUSIC:
       - '성악전공'
     MUSIC_COMPOSITION:
