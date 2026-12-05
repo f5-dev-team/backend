@@ -170,23 +170,68 @@ class FilePipelineIntegrationTest {
         assertThatThrownBy(() -> pipeline.prepare(post("제목", attachments))).isInstanceOf(DocumentException.class);
         verifyNoInteractions(downloader, storage);
     }
-    @Test void workerRecordsUnsupportedFileAsFailureWhilePreservingRawSource() {
-        leases.release(owner); owner = null;
+    @Test void workerPreservesUnsupportedOnlyOriginalWithoutCountingAnError() {
+        mockWorkerNotice("<a href='/bbs/kor/478/1/download.do'>\uc548\ub0b4.hwpx</a>");
+
+        Long id = job.runOnce();
+
+        var run = runs.findById(id).orElseThrow();
+        assertThat(run.getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(run.getCollectedCount()).isEqualTo(1);
+        assertThat(run.getFailedCount()).isZero();
+        assertThat(errors.count()).isZero();
+        assertThat(versions.findAll()).singleElement().satisfies(version ->
+                assertThat(version.getSourceAttachments()).contains("\uc548\ub0b4.hwpx", "download.do"));
+        assertThat(documents.count()).isZero();
+        verifyNoInteractions(downloader, storage);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"docx", "png"})
+    void workerCollectsSupportedFileAlongsideUnsupportedOriginal(String extension) {
+        mockWorkerNotice("<a href='/bbs/kor/478/1/download.do'>supported.pdf</a>"
+                + "<a href='/bbs/kor/478/2/download.do'>unsupported." + extension + "</a>");
+
+        var run = runs.findById(job.runOnce()).orElseThrow();
+
+        assertThat(run.getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(run.getCollectedCount()).isEqualTo(1);
+        assertThat(run.getFailedCount()).isZero();
+        assertThat(errors.count()).isZero();
+        assertThat(documents.findAll()).extracting(document -> document.getFileName()).containsExactly("supported.pdf");
+        assertThat(links.count()).isEqualTo(1);
+        assertThat(versions.findAll()).singleElement().satisfies(version ->
+                assertThat(version.getSourceAttachments()).contains("supported.pdf", "unsupported." + extension));
+        verify(downloader).download(file("supported.pdf", 1));
+        verifyNoMoreInteractions(downloader);
+    }
+
+    @Test void workerStillRecordsSupportedDownloadFailureInMixedNotice() {
+        mockWorkerNotice("<a href='/bbs/kor/478/1/download.do'>supported.pdf</a>"
+                + "<a href='/bbs/kor/478/2/download.do'>unsupported.docx</a>");
+        when(downloader.download(any())).thenThrow(DocumentException.download());
+
+        var run = runs.findById(job.runOnce()).orElseThrow();
+
+        assertThat(run.getStatus()).isEqualTo("FAILED");
+        assertThat(run.getFailedCount()).isEqualTo(1);
+        assertThat(errors.findAll()).extracting(error -> error.getCode()).containsExactly("DOCUMENT_FETCH_FAILED");
+        verifyNoInteractions(storage);
+    }
+
+    private void mockWorkerNotice(String attachments) {
+        leases.release(owner);
+        owner = null;
         String today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).toString().replace('-', '.');
         when(board.get(any())).thenAnswer(invocation -> {
             URI uri = invocation.getArgument(0);
             if (uri.getPath().endsWith("artclList.do")) {
-                return "<table><tr><td class='td-subject'><a href='/bbs/kor/478/1001/artclView.do'>공고</a></td><td class='td-date'>" + today + "</td></tr></table>";
+                return "<table><tr><td class='td-subject'><a href='/bbs/kor/478/1001/artclView.do'>\uacf5\uace0</a>"
+                        + "</td><td class='td-date'>" + today + "</td></tr></table>";
             }
-            return "<dl class='view-num'><dd>1001</dd></dl><h2 class='view-title'>제목</h2><div class='view-con'>본문</div>"
-                    + "<div class='view-file'><a href='/bbs/kor/478/1/download.do'>안내.hwpx</a></div>";
+            return "<dl class='view-num'><dd>1001</dd></dl><h2 class='view-title'>\uc81c\ubaa9</h2>"
+                    + "<div class='view-con'>\ubcf8\ubb38</div><div class='view-file'>" + attachments + "</div>";
         });
-        Long id = job.runOnce();
-        assertThat(runs.findById(id).orElseThrow().getStatus()).isEqualTo("FAILED");
-        assertThat(errors.findAll()).extracting(e -> e.getCode()).containsExactly("DOCUMENT_FETCH_FAILED");
-        assertThat(versions.count()).isEqualTo(1);
-        assertThat(documents.count()).isZero();
-        verifyNoInteractions(downloader, storage);
     }
 
     @org.junit.jupiter.params.ParameterizedTest

@@ -51,7 +51,7 @@ crawler:
   cron: '0 0 9,18 * * *'
   zone: Asia/Seoul
   days: 90
-  max-pages: 20
+  max-pages: 100
   max-posts: 500
   interval: 2s
   connect-timeout: 5s
