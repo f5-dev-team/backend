@@ -395,16 +395,20 @@ class AnalysisResultEvaluator {
 		if (!isGpa(expected) || GPA_OTHER_BASIS.matcher(quote).find() || GPA_COMPLEX_RULE.matcher(quote).find()) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
+		boolean quoteInBody = gpaSource != null && verifiedBodyQuote.test(condition);
+		if (quoteInBody && gpaSource.hasAlternativeAfter(quote)) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
 		if (!hasConfirmedGpaScale(condition, expected, quote)
-				&& !usesGachonGpaDefault(condition, expected, quote, gpaSource, verifiedBodyQuote)) {
+				&& (!quoteInBody || !usesGachonGpaDefault(condition, expected, quote, gpaSource))) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
 		return compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGpa);
 	}
 
 	private static boolean usesGachonGpaDefault(ScholarshipCondition condition, JsonNode expected, String quote,
-			GpaSource gpaSource, Predicate<ScholarshipCondition> verifiedBodyQuote) {
-		if (gpaSource == null || gpaSource.conflictingBasis() || condition.getGpaScale() != null
+			GpaSource gpaSource) {
+		if (gpaSource.conflictingBasis() || condition.getGpaScale() != null
 				|| GPA_SCALE.matcher(quote).find()) {
 			return false;
 		}
@@ -416,8 +420,7 @@ class AnalysisResultEvaluator {
 		if (period != null && period.startsWith("직전") != "previousSemesterGpa".equals(condition.getFieldName())) {
 			return false;
 		}
-		return (threshold.group("school") != null || gpaSource.gachonIssuer())
-				&& verifiedBodyQuote.test(condition) && !gpaSource.hasAlternativeAfter(quote);
+		return threshold.group("school") != null || gpaSource.gachonIssuer();
 	}
 
 	private static boolean hasConfirmedGpaScale(ScholarshipCondition condition, JsonNode expected, String quote) {

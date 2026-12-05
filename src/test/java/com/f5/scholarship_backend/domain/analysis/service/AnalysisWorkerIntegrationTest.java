@@ -290,6 +290,19 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void requiresReviewWhenExplicitGpaQuoteOmitsAnAlternativeFromTheBody() {
+		String quote = "직전학기 성적 2.5점 이상 인 자(4.5점 만점 기준)";
+		long scholarship = addGpaNotice("gpa-explicit-clipped-alternative", "가천대학교",
+				quote + " 또는 지도교수 추천자", quote, "previousSemesterGpa", "2.5");
+		jdbc.update("update scholarship_conditions set gpa_scale = 4.50 where scholarship_id = ?", scholarship);
+
+		long id = startAnalysisWithPreviousGpa("2.0");
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(id, scholarship, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(id, scholarship, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
+	}
+
+	@Test
 	void defaultsOnlyVerifiedGachonGpaWithNoOtherGradingBasis() {
 		String cumulative = "전체 평점 3.0 이상";
 		String previous = "가천대학교 직전학기 성적 2.5 이상인 학생";
