@@ -50,28 +50,7 @@ class CurlCrawlTransport {
 			if (!process.waitFor(timeout.toMillis() + 1000, TimeUnit.MILLISECONDS)) {
 				throw new TransferFailure("TIMEOUT");
 			}
-			int code = process.exitValue();
-			if (code == 63 || (Files.exists(body) && Files.size(body) > maxBytes)) {
-				var failure = tooLarge.get();
-				if (failure instanceof RuntimeException runtime) {
-					throw runtime;
-				}
-				throw new TransferFailure("SIZE_LIMIT");
-			}
-			if (code != 0) {
-				throw new TransferFailure(switch (code) {
-					case 28 -> "TIMEOUT";
-					case 35 -> "TLS_HANDSHAKE";
-					case 60 -> "TLS_CERTIFICATE";
-					default -> "CURL_EXIT_" + code;
-				});
-			}
-			var rawStatus = Files.readString(status, StandardCharsets.US_ASCII);
-			if (!rawStatus.matches("[1-5][0-9]{2}") || Files.size(headers) > MAX_HEADER_BYTES) {
-				throw new TransferFailure("INVALID_RESPONSE");
-			}
-			return new Response(Integer.parseInt(rawStatus), parseHeaders(Files.readAllLines(headers, StandardCharsets.ISO_8859_1)),
-					Files.exists(body) ? Files.readAllBytes(body) : new byte[0]);
+			return readResponse(process.exitValue(), status, headers, body, maxBytes, tooLarge);
 		} finally {
 			if (process != null && process.isAlive()) {
 				process.destroyForcibly();
@@ -81,6 +60,36 @@ class CurlCrawlTransport {
 			delete(status);
 			delete(work);
 		}
+	}
+
+	static Response readResponse(int exitCode, Path status, Path headers, Path body, int maxBytes,
+			Supplier<? extends Exception> tooLarge) throws IOException {
+		if (exitCode != 0 && exitCode != 63) {
+			throw new TransferFailure(switch (exitCode) {
+				case 28 -> "TIMEOUT";
+				case 35 -> "TLS_HANDSHAKE";
+				case 60 -> "TLS_CERTIFICATE";
+				default -> "CURL_EXIT_" + exitCode;
+			});
+		}
+		var rawStatus = Files.readString(status, StandardCharsets.US_ASCII);
+		if (!rawStatus.matches("[1-5][0-9]{2}") || Files.size(headers) > MAX_HEADER_BYTES) {
+			throw new TransferFailure("INVALID_RESPONSE");
+		}
+		int statusCode = Integer.parseInt(rawStatus);
+		var responseHeaders = parseHeaders(Files.readAllLines(headers, StandardCharsets.ISO_8859_1));
+		// curl's transfer cap also applies to error bodies. Keep the HTTP result for redirects and retries.
+		if (statusCode != 200) {
+			return new Response(statusCode, responseHeaders, new byte[0]);
+		}
+		if (exitCode == 63 || (Files.exists(body) && Files.size(body) > maxBytes)) {
+			var failure = tooLarge.get();
+			if (failure instanceof RuntimeException runtime) {
+				throw runtime;
+			}
+			throw new TransferFailure("SIZE_LIMIT");
+		}
+		return new Response(statusCode, responseHeaders, Files.exists(body) ? Files.readAllBytes(body) : new byte[0]);
 	}
 
 	static HttpHeaders parseHeaders(List<String> lines) {

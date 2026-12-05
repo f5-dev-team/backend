@@ -48,7 +48,7 @@ public class CrawlWorker {
 						.replaceQueryParam("page", page).build().toUri();
 				var html = client.get(uri);
 				int pageNumber = page;
-				var listing = parseHtml(() -> parser.parseList(html, uri, pageNumber));
+				var listing = parseHtml(requestId, uri, () -> parser.parseList(html, uri, pageNumber));
 				String signature = listing.entries().stream().map(BoardPage.Entry::postKey).distinct().sorted()
 						.reduce("", (a, b) -> a + "," + b);
 				if (!pageSignatures.add(signature)) { throw new CrawlException(); }
@@ -78,7 +78,7 @@ public class CrawlWorker {
 			if (processed >= properties.maxPosts()) { incomplete = true; break; }
 			try {
 				var html = client.get(entry.url());
-				var post = parseHtml(() -> parser.parseDetail(html, entry));
+				var post = parseHtml(requestId, entry.url(), () -> parser.parseDetail(html, entry));
 				try {
 					AttachmentPipeline.Prepared prepared;
 					try {
@@ -124,11 +124,12 @@ public class CrawlWorker {
 	private void checkInterrupted() {
 		if (Thread.currentThread().isInterrupted()) { throw new CrawlException(); }
 	}
-	private static <T> T parseHtml(java.util.function.Supplier<T> parse) {
+	private static <T> T parseHtml(String requestId, URI pageUrl, java.util.function.Supplier<T> parse) {
 		try {
 			return parse.get();
 		} catch (RuntimeException failure) {
-			log.warn("Crawler HTML parsing failed: reason={}", failure.getClass().getSimpleName());
+			log.warn("Crawler HTML parsing failed: requestId={}, pageUrl={}, reason={}",
+					requestId, pageUrl, failure.getClass().getSimpleName());
 			throw failure;
 		}
 	}

@@ -10,13 +10,17 @@ import static org.mockito.Mockito.when;
 import java.net.URI;
 import java.net.http.HttpHeaders;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import com.f5.scholarship_backend.domain.crawl.config.CrawlProperties;
 import com.f5.scholarship_backend.domain.crawl.model.CrawledPost;
 import com.f5.scholarship_backend.domain.document.config.FileProperties;
+import com.f5.scholarship_backend.domain.document.client.DocumentException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class CurlCrawlTransportTest {
 	private static final URI BASE = URI.create("https://www.gachon.ac.kr/bbs/kor/478/artclList.do");
@@ -66,6 +70,32 @@ class CurlCrawlTransportTest {
 				.thenReturn(response(200, "Content-Type", "application/x-msdownload", "attachment bytes"));
 		assertThat(downloader.download(new CrawledPost.Attachment("example.hwp", uri)))
 				.isEqualTo("attachment bytes".getBytes(StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void keepsRetryStatusWhenCurlAbortsAnOversizedErrorBody(@TempDir Path directory) throws Exception {
+		var status = Files.writeString(directory.resolve("status"), "503");
+		var headers = Files.writeString(directory.resolve("headers"), "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\n");
+		var body = Files.writeString(directory.resolve("body"), "oversized error body");
+
+		var response = CurlCrawlTransport.readResponse(63, status, headers, body, 4, DocumentException::limitExceeded);
+
+		assertThat(response.statusCode()).isEqualTo(503);
+		assertThat(response.headers().firstValue("Retry-After")).contains("5");
+		assertThat(response.body()).isEmpty();
+	}
+
+	@Test
+	void rejectsOversizedSuccessfulAttachment(@TempDir Path directory) throws Exception {
+		var status = Files.writeString(directory.resolve("status"), "200");
+		var headers = Files.writeString(directory.resolve("headers"), "HTTP/1.1 200 OK\r\n");
+		var body = Files.writeString(directory.resolve("body"), "oversized attachment");
+
+		for (int exitCode : List.of(0, 63)) {
+			assertThatThrownBy(() -> CurlCrawlTransport.readResponse(
+					exitCode, status, headers, body, 4, DocumentException::limitExceeded))
+					.isInstanceOfSatisfying(DocumentException.class, failure -> assertThat(failure.isLimitExceeded()).isTrue());
+		}
 	}
 
 	private static CurlCrawlTransport.Response response(int status, String header, String value, String body) {
