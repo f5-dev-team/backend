@@ -16,10 +16,312 @@ spring:
 
 student-profile:
   department-max-grades:
+    FREE_MAJOR: 1
+    BUSINESS: 4
+    ACCOUNTING_TAX: 4
+    FINANCE_BIG_DATA_UNDECLARED: 1
+    FINANCIAL_MATH: 4
+    BIG_DATA_MANAGEMENT: 4
+    HEALTHCARE_MANAGEMENT: 4
+    TOURISM_MANAGEMENT: 4
+    MEDIA_COMMUNICATION: 4
+    ECONOMICS: 4
+    APPLIED_STATISTICS: 4
+    SOCIAL_WELFARE: 4
+    EARLY_CHILDHOOD_EDUCATION: 4
+    PSYCHOLOGY: 4
+    FASHION: 4
+    AI_HUMANITIES_UNDECLARED: 1
+    KOREAN_LANGUAGE_LITERATURE: 4
+    ENGLISH_LANGUAGE_LITERATURE: 4
+    EAST_ASIAN_LANGUAGES: 4
+    EUROPEAN_LANGUAGES: 4
+    JAPANESE_LANGUAGE_LITERATURE: 4
+    CHINESE_LANGUAGE_LITERATURE: 4
+    LAW_UNDECLARED: 1
+    LAW: 4
+    POLICE_ADMINISTRATION: 4
+    PUBLIC_ADMINISTRATION: 4
+    URBAN_LANDSCAPE_UNDECLARED: 1
+    URBAN_PLANNING: 4
+    LANDSCAPE_ARCHITECTURE: 4
+    ARCH_UNDECLARED: 1
+    INTERIOR_ARCHITECTURE: 4
+    ARCHITECTURE: 5
+    ARCHITECTURAL_ENGINEERING: 4
+    HVAC_FIRE_ENGINEERING: 4
+    CHEM_BIO_BATTERY_UNDECLARED: 2
+    CHEMICAL_BIO_ENGINEERING: 4
+    BATTERY_ENGINEERING: 4
+    MECHANICAL_UNDECLARED: 1
+    MECHANICAL_ENGINEERING: 4
+    INDUSTRIAL_ENGINEERING: 4
+    CIVIL_ENVIRONMENTAL_ENGINEERING: 4
+    MATERIALS_ENGINEERING: 4
+    SMART_FACTORY: 4
+    FUTURE_AUTOMOTIVE: 4
+    BIO_NANO: 4
+    CHEMISTRY: 4
+    PHYSICS: 4
+    LIFE_SCIENCE: 4
+    FOOD_BIO_ENGINEERING: 4
+    FOOD_NUTRITION: 4
+    SEMICONDUCTOR_UNDECLARED: 2
+    ELECTRONIC_ENGINEERING: 4
+    SEMICONDUCTOR_ENGINEERING: 4
+    SYSTEM_SEMICONDUCTOR: 4
+    SEMICONDUCTOR_DISPLAY: 4
+    SEMICONDUCTOR_DESIGN: 4
+    AI: 4
     CS: ${STUDENT_PROFILE_DEPARTMENT_MAX_GRADES_CS:4}
+    ELECTRICAL_ENGINEERING: 4
+    # 학적 기준 확인 전까지 일반 과정 상한을 사용한다.
+    ENERGY_IT: 4
+    BIOMEDICAL_ENGINEERING: 4
+    SMART_CITY: 4
+    SMART_SECURITY: 4
+    # 학적 기준 확인 전까지 일반 과정 상한을 사용한다.
+    CLOUD_ENGINEERING: 4
+    GAME_VIDEO: 4
+    BIOMEDICAL_DEVICE: 4
+    KOREAN_MED_PRE: 2
+    KOREAN_MED: 4
+    PAINTING: 4
+    SCULPTURE: 4
+    VISUAL_DESIGN: 4
+    INDUSTRIAL_DESIGN: 4
+    INSTRUMENTAL_MUSIC: 4
+    VOCAL_MUSIC: 4
+    MUSIC_COMPOSITION: 4
+    PHYSICAL_EDUCATION: 4
+    TAEKWONDO: 4
+    EXERCISE_REHABILITATION: 4
+    ACTING_ARTS: 4
+    INTL_FREE_MAJOR: 1
+    INTL_KOREAN_STUDIES: 4
+    INTL_BUSINESS: 4
+    INTL_CS: 4
+    INTL_MEDIA_COMMUNICATION: 4
+    INTL_PSYCHOLOGY: 4
+    INTL_TOURISM_MANAGEMENT: 4
+    INTL_KOREAN_EDUCATION: 4
+    MED_PRE: 2
+    MEDICINE: 4
+    PHARMACY: 6
+    BIOLOGICS: 4
+    NURSING: 4
+    DENTAL_HYGIENE: 4
+    EMERGENCY_MEDICAL_SERVICES: 4
+    RADIOLOGICAL_SCIENCE: 4
+    PHYSICAL_THERAPY: 4
   department-aliases:
+    # 국제대학 동명 학과의 소속이 생략된 경우 자동 판정을 보류한다.
+    FREE_MAJOR:
+      - '자유전공'
+    BUSINESS:
+      - '경영학과'
+    ACCOUNTING_TAX:
+      - '회계세무학과'
+    FINANCE_BIG_DATA_UNDECLARED:
+      - '금융·빅데이터학부(전공 미결정)'
+    FINANCIAL_MATH:
+      - '금융수학전공'
+    BIG_DATA_MANAGEMENT:
+      - '빅데이터경영전공'
+    HEALTHCARE_MANAGEMENT:
+      - '의료산업경영학과'
+    TOURISM_MANAGEMENT:
+      - '관광경영학과'
+    MEDIA_COMMUNICATION:
+      - '미디어커뮤니케이션학과'
+    ECONOMICS:
+      - '경제학과'
+    APPLIED_STATISTICS:
+      - '응용통계학과'
+    SOCIAL_WELFARE:
+      - '사회복지학과'
+    EARLY_CHILDHOOD_EDUCATION:
+      - '유아교육학과'
+    PSYCHOLOGY:
+      - '심리학과'
+    FASHION:
+      - '패션산업학과'
+    AI_HUMANITIES_UNDECLARED:
+      - 'AI인문대학(전공 미결정)'
+    KOREAN_LANGUAGE_LITERATURE:
+      - '한국어문학과'
+    ENGLISH_LANGUAGE_LITERATURE:
+      - '영미어문학과'
+    EAST_ASIAN_LANGUAGES:
+      - '동양어문학과'
+    EUROPEAN_LANGUAGES:
+      - '유럽어문학과'
+    JAPANESE_LANGUAGE_LITERATURE:
+      - '일본어문학과'
+    CHINESE_LANGUAGE_LITERATURE:
+      - '중국어문학과'
+    LAW_UNDECLARED:
+      - '법과대학(전공 미결정)'
+    LAW:
+      - '법학과'
+    POLICE_ADMINISTRATION:
+      - '경찰행정학과'
+    PUBLIC_ADMINISTRATION:
+      - '행정학과'
+    URBAN_LANDSCAPE_UNDECLARED:
+      - '도시계획·조경학부(전공 미결정)'
+    URBAN_PLANNING:
+      - '도시계획학전공'
+    LANDSCAPE_ARCHITECTURE:
+      - '조경학전공'
+    ARCH_UNDECLARED:
+      - '건축학부(전공 미결정)'
+    INTERIOR_ARCHITECTURE:
+      - '실내건축학전공'
+    ARCHITECTURE:
+      - '건축학전공'
+    ARCHITECTURAL_ENGINEERING:
+      - '건축공학과'
+      - '건축공학전공'
+    HVAC_FIRE_ENGINEERING:
+      - '설비·소방공학전공'
+    CHEM_BIO_BATTERY_UNDECLARED:
+      - '화공생명배터리공학부(전공 미결정)'
+    CHEMICAL_BIO_ENGINEERING:
+      - '화공생명공학전공'
+    BATTERY_ENGINEERING:
+      - '배터리공학전공'
+    MECHANICAL_UNDECLARED:
+      - '기계공학부(전공 미결정)'
+    MECHANICAL_ENGINEERING:
+      - '기계공학과'
+      - '기계공학전공'
+    INDUSTRIAL_ENGINEERING:
+      - '산업공학전공'
+    CIVIL_ENVIRONMENTAL_ENGINEERING:
+      - '건설환경공학과'
+    MATERIALS_ENGINEERING:
+      - '신소재공학과'
+    SMART_FACTORY:
+      - '스마트팩토리학과'
+    FUTURE_AUTOMOTIVE:
+      - '미래자동차학과'
+    BIO_NANO:
+      - '바이오나노학과'
+    CHEMISTRY:
+      - '화학과'
+    PHYSICS:
+      - '물리학과'
+    LIFE_SCIENCE:
+      - '생명과학과'
+    FOOD_BIO_ENGINEERING:
+      - '식품생명공학과'
+    FOOD_NUTRITION:
+      - '식품영양학과'
+    SEMICONDUCTOR_UNDECLARED:
+      - '반도체대학(전공 미결정)'
+    ELECTRONIC_ENGINEERING:
+      - '전자공학과'
+    SEMICONDUCTOR_ENGINEERING:
+      - '반도체공학과'
+    SYSTEM_SEMICONDUCTOR:
+      - '시스템반도체학과'
+    SEMICONDUCTOR_DISPLAY:
+      - '반도체·디스플레이학과'
+    SEMICONDUCTOR_DESIGN:
+      - '반도체설계학과'
+    AI:
+      - '인공지능학과'
     CS:
-      - 컴퓨터공학과
+      - '컴퓨터공학과'
+      - 'IT융합대학 컴퓨터공학과'
+      - 'AI·컴퓨팅대학 컴퓨터공학과'
+    ELECTRICAL_ENGINEERING:
+      - '전기공학과'
+    ENERGY_IT:
+      - '에너지IT학과'
+    BIOMEDICAL_ENGINEERING:
+      - '의공학과'
+    SMART_CITY:
+      - '스마트시티학과'
+    SMART_SECURITY:
+      - '스마트보안학과'
+    CLOUD_ENGINEERING:
+      - '클라우드공학과'
+    GAME_VIDEO:
+      - '게임·영상학과'
+    BIOMEDICAL_DEVICE:
+      - '바이오의료기기학과'
+    KOREAN_MED_PRE:
+      - '한의예과'
+    KOREAN_MED:
+      - '한의학과'
+    PAINTING:
+      - '회화전공'
+    SCULPTURE:
+      - '조소전공'
+    VISUAL_DESIGN:
+      - '시각디자인전공'
+    INDUSTRIAL_DESIGN:
+      - '산업디자인전공'
+    INSTRUMENTAL_MUSIC:
+      - '기악전공'
+    VOCAL_MUSIC:
+      - '성악전공'
+    MUSIC_COMPOSITION:
+      - '작곡전공'
+    PHYSICAL_EDUCATION:
+      - '체육전공'
+    TAEKWONDO:
+      - '태권도전공'
+    EXERCISE_REHABILITATION:
+      - '운동재활학과'
+    ACTING_ARTS:
+      - '연기예술학과'
+    INTL_FREE_MAJOR:
+      - '국제자유전공'
+    INTL_KOREAN_STUDIES:
+      - '한국학전공'
+    INTL_BUSINESS:
+      - '경영학과(국제대학)'
+      - '경영학과'
+      - '국제대학 경영학과'
+    INTL_CS:
+      - '컴퓨터공학과(국제대학)'
+      - '컴퓨터공학과'
+      - '국제대학 컴퓨터공학과'
+    INTL_MEDIA_COMMUNICATION:
+      - '미디어커뮤니케이션학과(국제대학)'
+      - '미디어커뮤니케이션학과'
+      - '국제대학 미디어커뮤니케이션학과'
+    INTL_PSYCHOLOGY:
+      - '심리학과(국제대학)'
+      - '심리학과'
+      - '국제대학 심리학과'
+    INTL_TOURISM_MANAGEMENT:
+      - '관광경영학과(국제대학)'
+      - '관광경영학과'
+      - '국제대학 관광경영학과'
+    INTL_KOREAN_EDUCATION:
+      - '한국어교육학과'
+    MED_PRE:
+      - '의예과'
+    MEDICINE:
+      - '의학과'
+    PHARMACY:
+      - '약학과'
+    BIOLOGICS:
+      - '바이오로직스학과'
+    NURSING:
+      - '간호학과'
+    DENTAL_HYGIENE:
+      - '치위생학과'
+    EMERGENCY_MEDICAL_SERVICES:
+      - '응급구조학과'
+    RADIOLOGICAL_SCIENCE:
+      - '방사선학과'
+    PHYSICAL_THERAPY:
+      - '물리치료학과'
 
 app:
   logging:

@@ -41,7 +41,8 @@ class AnalysisResultEvaluator {
 	private static final Pattern SIMPLE_DEPARTMENT_TARGET = Pattern.compile(
 			"(?U)\\s*(?:(?:지원\\s*대상(?:\\s*학과)?|대상\\s*학과|학과)\\s*[:：]\\s*)?"
 			+ "(?<names>.+?)(?:\\s*(?:소속\\s*)?(?:재학생|학생))?\\s*[.。]?\\s*");
-	private static final Pattern DEPARTMENT_ALTERNATIVES = Pattern.compile("(?U)\\s*[,，·ㆍ/]\\s*|\\s+(?:또는|혹은)\\s+");
+	private static final Pattern DEPARTMENT_ALTERNATIVES = Pattern.compile("(?U)\\s*[,，/]\\s*|\\s+(?:또는|혹은)\\s+");
+	private static final Pattern DEPARTMENT_MIDDLE_DOT = Pattern.compile("[·ㆍ]");
 	private static final String VOLUNTEER_HOURS = "volunteerHours";
 	private static final BigDecimal MINUTES_PER_HOUR = BigDecimal.valueOf(60);
 	private static final BigInteger THREE = BigInteger.valueOf(3);
@@ -303,14 +304,29 @@ class AnalysisResultEvaluator {
 			return false;
 		}
 		var codes = new HashSet<String>();
-		for (String name : DEPARTMENT_ALTERNATIVES.split(target.group("names"), -1)) {
+		for (String alternative : DEPARTMENT_ALTERNATIVES.split(target.group("names"), -1)) {
+			if (!addDepartmentCodes(alternative, codes)) {
+				return false;
+			}
+		}
+		return codes.equals(expectedCodes);
+	}
+
+	private boolean addDepartmentCodes(String alternative, Set<String> codes) {
+		// A middle dot can be part of a registered name or separate two department names.
+		var exactCode = profileProperties.resolveDepartmentCode(alternative);
+		if (exactCode.isPresent()) {
+			codes.add(exactCode.orElseThrow());
+			return true;
+		}
+		for (String name : DEPARTMENT_MIDDLE_DOT.split(alternative, -1)) {
 			var code = profileProperties.resolveDepartmentCode(name);
 			if (code.isEmpty()) {
 				return false;
 			}
 			codes.add(code.orElseThrow());
 		}
-		return codes.equals(expectedCodes);
+		return true;
 	}
 
 	private static List<JsonNode> exactOptions(String operator, JsonNode expected) {

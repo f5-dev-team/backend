@@ -19,8 +19,9 @@ class DepartmentMatchingTest {
 	private final JsonMapper json = JsonMapper.builder().build();
 	private final AnalysisResultEvaluator evaluator = new AnalysisResultEvaluator(
 			new NumericConditionMatcher(), new EligibilityEvaluator(), json,
-			new StudentProfileProperties(Map.of("CS", 4, "EE", 4),
-					Map.of("CS", List.of("컴퓨터공학과", "융합전공"), "EE", List.of("전자공학과", "융합전공"))), new ResidenceCodeCatalog());
+			new StudentProfileProperties(Map.of("CS", 4, "EE", 4, "GAME_VIDEO", 4),
+					Map.of("CS", List.of("컴퓨터공학과", "융합전공"), "EE", List.of("전자공학과", "융합전공"),
+							"GAME_VIDEO", List.of("게임·영상학과"))), new ResidenceCodeCatalog());
 
 	DepartmentMatchingTest() throws java.io.IOException { }
 
@@ -70,6 +71,12 @@ class DepartmentMatchingTest {
 			"CS" | IN | ["CS","EE"] | 컴퓨터공학과 또는 전자공학과 중 지도교수 추천자 | NEEDS_REVIEW
 			"CS" | IN | ["CS","EE"] | 지원 대상: 컴퓨터공학과 또는 전자공학과 재학생 | ELIGIBLE
 			"CS" | EQ | "CS" | 컴퓨터공학과 소속 학생 | ELIGIBLE
+			"GAME_VIDEO" | EQ | "GAME_VIDEO" | 게임·영상학과 재학생 | ELIGIBLE
+			"GAME_VIDEO" | IN | ["GAME_VIDEO","EE"] | 게임·영상학과 또는 전자공학과 재학생 | ELIGIBLE
+			"EE" | IN | ["GAME_VIDEO","EE"] | 게임·영상학과, 전자공학과 재학생 | ELIGIBLE
+			"EE" | IN | ["GAME_VIDEO","EE"] | 게임·영상학과, 전자공학과·미등록학과 재학생 | NEEDS_REVIEW
+			"GAME_VIDEO" | IN | ["GAME_VIDEO","EE"] | 게임·영상학과 또는 전자공학과 중 지도교수 추천자 | NEEDS_REVIEW
+			"CS" | IN | ["CS","EE"] | 컴퓨터공학과·전자공학과 재학생 | ELIGIBLE
 			""")
 	void verifiesTheFullSourceTextBeforeComparing(String actual, String operator, String expected, String quote,
 			EligibilityStatus status) {

@@ -310,7 +310,11 @@ class AnalysisWorkerIntegrationTest {
 	@Test
 	void comparesPinnedDepartmentCodesAgainstConfiguredAnnouncementNames() {
 		long matched = addScholarship("department-matched", "READY");
-		addCondition(matched, 1, "department", "EQ", "\"컴퓨터공학과\"", "컴퓨터공학과 재학생", true);
+		addCondition(matched, 1, "department", "EQ", "\"IT융합대학 컴퓨터공학과\"", "IT융합대학 컴퓨터공학과 재학생", true);
+		long ambiguous = addScholarship("department-ambiguous", "READY");
+		addCondition(ambiguous, 1, "department", "EQ", "\"CS\"", "컴퓨터공학과 재학생", true);
+		long dotted = addScholarship("department-with-middle-dot", "READY");
+		addCondition(dotted, 1, "department", "EQ", "\"GAME_VIDEO\"", "게임·영상학과 재학생", true);
 		long unmapped = addScholarship("department-unmapped", "READY");
 		addCondition(unmapped, 1, "department", "IN", "[\"CS\",\"미등록학과\"]", "지원 대상 학과", true);
 
@@ -321,6 +325,8 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(worker.runNext()).isTrue();
 		assertThat(queryResult(analysis, matched, "eligibility_status")).isEqualTo("ELIGIBLE");
 		assertThat(queryResult(analysis, unmapped, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(analysis, ambiguous, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(analysis, dotted, "eligibility_status")).isEqualTo("INELIGIBLE");
 	}
 
 	@Test
