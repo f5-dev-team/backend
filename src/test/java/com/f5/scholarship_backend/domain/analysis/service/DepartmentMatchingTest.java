@@ -96,6 +96,6 @@ class DepartmentMatchingTest {
 		var condition = new ScholarshipCondition(1, 1, "department", operator, expected, description, true,
 				sourceQuote, null, null, null, null);
 		return evaluator.evaluate(json.readTree("{\"departmentCode\":" + actual + "}"),
-				List.of(condition), true, Instant.EPOCH, null, null, ignored -> false);
+				List.of(condition), true, Instant.EPOCH, null, null, null, ignored -> false);
 	}
 }

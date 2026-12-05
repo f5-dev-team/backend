@@ -248,6 +248,9 @@ class AnalysisWorkerIntegrationTest {
 				new GpaCase("four-point-threshold", "GTE", "4.0", "4.0 이상(4.5 만점)", "INELIGIBLE"),
 				new GpaCase("four-three-threshold", "GTE", "4.3", "4.3 이상(4.5 만점)", "INELIGIBLE"),
 				new GpaCase("prefix", "GTE", "3.30", "4.5점 만점 기준 평점 3.3 이상", "ELIGIBLE"),
+				new GpaCase("expanded-prefix", "GTE", "3.30", "4.5점 만점 기준으로 전체 성적이 3.3 이상인 학생", "ELIGIBLE"),
+				new GpaCase("compound-alternative", "GTE", "3.0", "평점 3.0 이상(4.5 만점) 또는 지도교수 추천", "NEEDS_REVIEW"),
+				new GpaCase("percentile", "GTE", "3.0", "평점 3.0 이상(4.5 만점) 또는 백분위 80점 이상", "NEEDS_REVIEW"),
 				new GpaCase("upper-bound", "LTE", "3.30", "3.3 이하(4.5 만점)", "ELIGIBLE"),
 				new GpaCase("unrelated-note", "GTE", "3.0", "평점 3.0 이상. 성적표에 4.5점 만점 환산 점수 기재.", "NEEDS_REVIEW"),
 				new GpaCase("parenthesized-note", "GTE", "3.0",
@@ -267,6 +270,62 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(analyses.findStatus(userId, Long.toString(id)).processedCount()).isEqualTo(cases.size());
 		targets.forEach((scholarship, testCase) -> assertThat(queryResult(id, scholarship, "eligibility_status"))
 				.as(testCase.key()).isEqualTo(testCase.expectedStatus()));
+	}
+
+	@Test
+	void comparesTheExactProductionGpaWordingAndReportsTheGap() {
+		long scholarship = addScholarship("production-gpa-wording", "READY");
+		addCondition(scholarship, 1, "previousSemesterGpa", "GTE", "2.5",
+				"직전학기 성적 2.5점 이상 인 자(4.5점 만점 기준)", true);
+		jdbc.update("update scholarship_conditions set gpa_scale = 4.50 where scholarship_id = ?", scholarship);
+
+		long meets = startAnalysisWithPreviousGpa("4.0");
+		long missed = startAnalysisWithPreviousGpa("2.0");
+		assertThat(worker.runNext()).isTrue();
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(meets, scholarship, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(missed, scholarship, "eligibility_status")).isEqualTo("INELIGIBLE");
+		var unmet = json.readTree(queryResult(missed, scholarship, "unmet_conditions")).get(0);
+		assertThat(unmet.path("gap").decimalValue()).isEqualByComparingTo("0.5");
+	}
+
+	@Test
+	void defaultsOnlyVerifiedGachonGpaWithNoOtherGradingBasis() {
+		String cumulative = "전체 평점 3.0 이상";
+		String previous = "가천대학교 직전학기 성적 2.5 이상인 학생";
+		long schoolIssuer = addGpaNotice("gpa-school-issuer", "가천대학교", cumulative, cumulative, "cumulativeGpa", "3.0");
+		long namedSchool = addGpaNotice("gpa-named-school", "외부 재단", previous, previous, "previousSemesterGpa", "2.5");
+		long external = addGpaNotice("gpa-external", "외부 재단", cumulative, cumulative, "cumulativeGpa", "3.0");
+		long unverified = addGpaNotice("gpa-unverified", "가천대학교", "학교 안내", cumulative, "cumulativeGpa", "3.0");
+		long otherScale = addGpaNotice("gpa-other-scale", "가천대학교", "4.3점 만점 기준. " + cumulative,
+				cumulative, "cumulativeGpa", "3.0");
+		long differentValue = addGpaNotice("gpa-wrong-value", "가천대학교", cumulative, cumulative, "cumulativeGpa", "3.5");
+		long clipped = addGpaNotice("gpa-clipped-alternative", "가천대학교", cumulative + "인 자 또는 지도교수 추천자",
+				cumulative, "cumulativeGpa", "3.0");
+
+		long id = startAnalysisWithPreviousGpa("4.0");
+		assertThat(worker.runNext()).isTrue();
+		for (long scholarship : List.of(schoolIssuer, namedSchool)) {
+			assertThat(queryResult(id, scholarship, "eligibility_status")).isEqualTo("ELIGIBLE");
+		}
+		for (long scholarship : List.of(external, unverified, otherScale, differentValue, clipped)) {
+			assertThat(queryResult(id, scholarship, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			assertThat(queryResult(id, scholarship, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
+		}
+	}
+
+	private long startAnalysisWithPreviousGpa(String gpa) {
+		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"previousSemesterGpa\":null",
+				"\"previousSemesterGpa\":" + gpa), StudentProfileSaveRequest.class)).profile();
+		return Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+	}
+
+	private long addGpaNotice(String key, String issuer, String body, String quote, String field, String threshold) {
+		long scholarship = addScholarship(key, "READY");
+		jdbc.update("update scholarship_versions set organization = ?, source_text = ? where scholarship_id = ?",
+				issuer, body, scholarship);
+		addCondition(scholarship, 1, field, "GTE", threshold, quote, true);
+		return scholarship;
 	}
 
 	@Test
