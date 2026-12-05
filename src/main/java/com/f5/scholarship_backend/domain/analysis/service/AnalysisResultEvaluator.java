@@ -43,9 +43,16 @@ class AnalysisResultEvaluator {
 			+ "(?<names>.+?)(?:\\s*(?:소속\\s*)?(?:재학생|학생))?\\s*[.。]?\\s*");
 	private static final Pattern DEPARTMENT_ALTERNATIVES = Pattern.compile("(?U)\\s*[,，/]\\s*|\\s+(?:또는|혹은)\\s+");
 	private static final Pattern DEPARTMENT_MIDDLE_DOT = Pattern.compile("[·ㆍ]");
+	private static final String NOTICE_HEADING = "(?:(?:지원|모집)\\s*안내(?:\\s*[:：]\\s*|\\s+))?";
 	private static final Pattern SCOPED_DEPARTMENT_SPECIALIZATION = Pattern.compile(
-			"(?U)\\s*(?:공고\\s*전체|모든\\s*근로지)\\s*(?:공통|필수)\\s*(?:지원\\s*)?(?:자격|조건|대상)\\s*[:：]\\s*"
-			+ "(?<department>[\\p{L}\\d·ㆍ ]+)\\s*\\(\\s*[\\p{L}\\d·ㆍ ]+전공\\s*\\)\\s*만\\s*(?:선발|지원\\s*가능)\\s*[.。]?\\s*");
+			"(?U)\\s*" + NOTICE_HEADING + "(?:공고\\s*전체|모든\\s*근로지)\\s*(?:공통|필수)\\s*"
+			+ "(?:지원\\s*)?(?:자격|조건|대상)\\s*[:：]\\s*(?<department>[\\p{L}\\d·ㆍ ]+)\\s*"
+			+ "\\(\\s*[\\p{L}\\d·ㆍ ]+전공\\s*\\)\\s*만\\s*(?:선발|지원\\s*가능)\\s*[.。]?\\s*");
+	private static final Pattern DEPARTMENT_EXCEPTION_NOTICE = Pattern.compile(
+			"(?U)(?:\\A|[.。]\\s+)[\\s※*•]*(?:단(?:[\\s,，:：]|\\z)|다만|예외|또는|혹은)");
+	private static final Pattern ALTERNATIVE_DEPARTMENT_ELIGIBILITY = Pattern.compile(
+			"(?U)(?:추천자|추천을\\s*받은\\s*(?:자|학생)|(?:학과|전공)\\s*(?:와|과|에)?\\s*"
+			+ "(?:관계\\s*없이|상관\\s*없이|무관(?:하게)?))[^.。]*(?:지원|신청|선발)\\s*(?:이\\s*)?(?:가능|할\\s*수\\s*있)");
 	private static final String VOLUNTEER_HOURS = "volunteerHours";
 	private static final BigDecimal MINUTES_PER_HOUR = BigDecimal.valueOf(60);
 	private static final BigInteger THREE = BigInteger.valueOf(3);
@@ -601,9 +608,15 @@ class AnalysisResultEvaluator {
 	record NoticeSource(boolean gachonIssuer, boolean conflictingBasis, String body) {
 		boolean containsCompleteDepartmentRestriction(String quote) {
 			String statement = NOTICE_WHITESPACE.matcher(quote).replaceAll(" ").strip().replaceFirst("[.。]$", "");
-			// Confirm the cited restriction is a standalone sentence and has no attached exception.
-			return Pattern.compile("(?:\\A|[.。]\\s+)" + Pattern.quote(statement.stripTrailing())
-					+ "(?:\\z|[.。](?=\\s|\\z)(?!\\s*(?:단[\\s,，:：]|다만|예외|또는|혹은)))").matcher(body).find();
+			var restriction = Pattern.compile("(?U)(?:\\A|[.。]\\s+)" + NOTICE_HEADING + Pattern.quote(statement.stripTrailing())
+					+ "(?:\\z|[.。](?=\\s|\\z))").matcher(body);
+			if (!restriction.find()) {
+				return false;
+			}
+			String followingText = body.substring(restriction.end());
+			// An exception may be stated separately from the quoted restriction.
+			return !DEPARTMENT_EXCEPTION_NOTICE.matcher(followingText).find()
+					&& !ALTERNATIVE_DEPARTMENT_ELIGIBILITY.matcher(followingText).find();
 		}
 
 		boolean hasAlternativeAfter(String quote) {

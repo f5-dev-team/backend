@@ -405,6 +405,10 @@ class AnalysisWorkerIntegrationTest {
 	void comparesOnlyTheParentDepartmentOfVerifiedNoticeWideRestrictions() {
 		String quote = "공고 전체 필수 지원 자격: 기악과(관현악전공)만 선발.";
 		long notice = addDepartmentNotice("department-specialization", "지원 안내. " + quote, quote, "TEXT", null, true);
+		long headed = addDepartmentNotice("department-specialization-heading",
+				"<p>지원 안내:</p><p>" + quote + "</p><p>마감일을 확인해 주세요.</p>", quote, "TEXT", null, true);
+		long blockHeading = addDepartmentNotice("department-specialization-block",
+				"<h3>지원 안내</h3><p>" + quote + "</p>", "지원 안내 " + quote, "TEXT", null, true);
 		long structured = addDepartmentNotice("department-specialization-structured", quote, quote,
 				"EQ", "\"INSTRUMENTAL_MUSIC\"", true);
 
@@ -419,7 +423,7 @@ class AnalysisWorkerIntegrationTest {
 		for (int job = 0; job < 3; job++) {
 			assertThat(worker.runNext()).isTrue();
 		}
-		for (long scholarship : List.of(notice, structured)) {
+		for (long scholarship : List.of(notice, headed, blockHeading, structured)) {
 			assertThat(queryResult(otherDepartment, scholarship, "eligibility_status")).isEqualTo("INELIGIBLE");
 			assertThat(queryResult(otherDepartment, scholarship, "unmet_conditions")).contains("CONDITION_NOT_MET");
 			assertThat(queryResult(sameDepartment, scholarship, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
@@ -442,6 +446,12 @@ class AnalysisWorkerIntegrationTest {
 				scoped, "TEXT", null, true);
 		long exception = addDepartmentNotice("department-exception", scoped + ". 다만 추천자는 지원 가능.",
 				scoped + ".", "TEXT", null, true);
+		long annotatedException = addDepartmentNotice("department-annotated-exception",
+				scoped + ". ※ 다만 추천자는 지원 가능.", scoped + ".", "TEXT", null, true);
+		long implicitException = addDepartmentNotice("department-implicit-exception",
+				scoped + ". 추천자는 학과와 관계없이 지원 가능.", scoped + ".", "TEXT", null, true);
+		long embeddedHeading = addDepartmentNotice("department-embedded-heading",
+				"음악학과 행정실의 지원 안내: " + scoped + ".", scoped + ".", "TEXT", null, true);
 		long conflicting = addDepartmentNotice("department-contradictory-code", scoped, scoped,
 				"EQ", "\"VOCAL_MUSIC\"", true);
 		long unverified = addDepartmentNotice("department-unverified", "일반 안내", scoped, "TEXT", null, true);
@@ -451,7 +461,8 @@ class AnalysisWorkerIntegrationTest {
 
 		long analysis = startAnalysis();
 		assertThat(worker.runNext()).isTrue();
-		for (long scholarship : List.of(unknownScope, worksite, clipped, exception, conflicting, unverified, attachment)) {
+		for (long scholarship : List.of(unknownScope, worksite, clipped, exception, annotatedException, implicitException,
+				embeddedHeading, conflicting, unverified, attachment)) {
 			assertThat(queryResult(analysis, scholarship, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
 			assertThat(queryResult(analysis, scholarship, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
 		}
