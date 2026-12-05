@@ -55,12 +55,25 @@ class AnalysisResultEvaluator {
 			+ "|만점\\s*[:：]?\\s*(" + DECIMAL + ")(?![0-9.])");
 	private static final String THRESHOLD = "(?<threshold>" + DECIMAL + ")\\s*(?:점\\s*)?"
 			+ "(?<relation>이상|이하|(?:와|과)?\\s*(?:동일|일치))";
+	private static final String GPA_PERIOD = "직전\\s*학기|전체|누적";
+	private static final String GPA_LABEL = "(?:성적\\s*)?(?:평점\\s*평균|평균\\s*평점|평점|성적|GPA)";
+	private static final String GPA_LABEL_END = "\\s*(?:(?:이|가|은|는|[:：])\\s*)?";
+	private static final String GPA_SUBJECT = "\\s*(?:인\\s*(?:자|학생|재학생)|이어야\\s*합니다)?\\s*";
 	private static final Pattern THRESHOLD_BEFORE_SCALE = Pattern.compile(
-			"(?<![0-9.])" + THRESHOLD + "\\s*(?:\\(|\\[)?\\s*\\z");
+			"(?<![0-9.])" + THRESHOLD + GPA_SUBJECT + "(?:\\(|\\[)?\\s*\\z");
 	private static final Pattern SCALE_END = Pattern.compile("\\s*(?:[)\\].,;]|\\z)");
 	private static final Pattern THRESHOLD_AFTER_SCALE = Pattern.compile(
-			"\\s*(?:[:：,)]\\s*)?(?:(?:평점평균|평균\\s*평점|전체\\s*평점|평점|GPA)\\s*)?"
-			+ THRESHOLD);
+			"\\s*(?:으로\\s*)?(?:[:：,)]\\s*)?(?:(?:(?:" + GPA_PERIOD + ")\\s*)?" + GPA_LABEL
+			+ GPA_LABEL_END + ")?" + THRESHOLD + GPA_SUBJECT + "(?=[()\\[\\].。]|\\z)");
+	private static final Pattern GPA_OTHER_BASIS = Pattern.compile("백분위|백점|환산");
+	private static final Pattern GPA_COMPLEX_RULE = Pattern.compile("또는|혹은|거나|예외|제외|추천|미충족");
+	private static final Pattern GPA_ALTERNATIVE_SUFFIX = Pattern.compile(
+			GPA_SUBJECT + "(?:[,，;(]\\s*)?(?:또는|혹은|이거나|거나)");
+	private static final Pattern GPA_QUOTE_WHITESPACE = Pattern.compile("(?U)\\s+");
+	private static final Pattern GACHON_GPA_THRESHOLD = Pattern.compile(
+			"\\s*(?<school>가천대(?:학교)?\\s*(?:의\\s*)?(?:성적증명서\\s*기준\\s*)?)?"
+			+ "(?:(?<period>" + GPA_PERIOD + ")\\s*)?" + GPA_LABEL + GPA_LABEL_END
+			+ THRESHOLD + GPA_SUBJECT + "[.。]?\\s*");
 
 	private final NumericConditionMatcher matcher;
 	private final EligibilityEvaluator evaluator;
@@ -78,7 +91,7 @@ class AnalysisResultEvaluator {
 	}
 
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
-			Instant startAt, Instant endAt, Predicate<ScholarshipCondition> verifiedBodyQuote) {
+			Instant startAt, Instant endAt, GpaSource gpaSource, Predicate<ScholarshipCondition> verifiedBodyQuote) {
 		var evaluations = new ArrayList<ConditionEvaluation>();
 		var evidence = new ArrayList<EvaluatedCondition>();
 		var unmet = new ArrayList<ConditionResult>();
@@ -96,6 +109,8 @@ class AnalysisResultEvaluator {
 						: evaluateIncome(condition, profile.path("incomeAssessment"));
 				case RESIDENCE -> evaluateResidence(condition, profile.path("residence"));
 				case "other" -> evaluateSpecialEligibility(condition, profile.path("specialEligibility"));
+				case "cumulativeGpa", "previousSemesterGpa" ->
+						new EvaluatedValue(actual, compareGpa(condition, actual, gpaSource, verifiedBodyQuote));
 				default -> new EvaluatedValue(actual, evaluateCondition(condition, actual));
 			};
 			evaluations.add(evaluation.result());
@@ -225,9 +240,6 @@ class AnalysisResultEvaluator {
 			case DEPARTMENT -> compareDepartment(condition, actual, expected);
 			case "grade" -> compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGrade);
 			case VOLUNTEER_HOURS -> compareVolunteerMinimum(condition, actual, expected);
-			case "cumulativeGpa", "previousSemesterGpa" -> hasConfirmedGpaScale(condition, expected)
-					? compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGpa)
-					: review(condition, ConditionReason.UNSUPPORTED_RULE);
 			case "enrollmentStatus" -> compareExact(condition, actual, expected,
 					value -> isEnumName(value, EnrollmentStatus.values()));
 			case "gender" -> compareExact(condition, actual, expected, value -> isEnumName(value, Gender.values()));
@@ -371,12 +383,47 @@ class AnalysisResultEvaluator {
 		return value.isNumber() && value.decimalValue().signum() >= 0 && value.decimalValue().compareTo(GPA_MAX) <= 0;
 	}
 
-	private static boolean hasConfirmedGpaScale(ScholarshipCondition condition, JsonNode expected) {
+	private ConditionEvaluation compareGpa(ScholarshipCondition condition, JsonNode actual, GpaSource gpaSource,
+			Predicate<ScholarshipCondition> verifiedBodyQuote) {
+		String operator = condition.getOperator();
+		if ((!"GTE".equals(operator) && !"LTE".equals(operator) && !"EQ".equals(operator))
+				|| condition.getExpectedValue() == null || condition.getSourceQuote() == null) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		JsonNode expected = json.readTree(condition.getExpectedValue());
 		String quote = condition.getSourceQuote();
-		if (quote == null || !isGpa(expected)) {
+		if (!isGpa(expected) || GPA_OTHER_BASIS.matcher(quote).find() || GPA_COMPLEX_RULE.matcher(quote).find()) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		boolean quoteInBody = gpaSource != null && verifiedBodyQuote.test(condition);
+		if (quoteInBody && gpaSource.hasAlternativeAfter(quote)) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		if (!hasConfirmedGpaScale(condition, expected, quote)
+				&& (!quoteInBody || !usesGachonGpaDefault(condition, expected, quote, gpaSource))) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		return compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGpa);
+	}
+
+	private static boolean usesGachonGpaDefault(ScholarshipCondition condition, JsonNode expected, String quote,
+			GpaSource gpaSource) {
+		if (gpaSource.conflictingBasis() || condition.getGpaScale() != null
+				|| GPA_SCALE.matcher(quote).find()) {
 			return false;
 		}
+		var threshold = GACHON_GPA_THRESHOLD.matcher(quote);
+		if (!threshold.matches() || !matchesThreshold(threshold, condition, expected)) {
+			return false;
+		}
+		String period = threshold.group("period");
+		if (period != null && period.startsWith("직전") != "previousSemesterGpa".equals(condition.getFieldName())) {
+			return false;
+		}
+		return threshold.group("school") != null || gpaSource.gachonIssuer();
+	}
 
+	private static boolean hasConfirmedGpaScale(ScholarshipCondition condition, JsonNode expected, String quote) {
 		BigDecimal declaredScale = condition.getGpaScale();
 		if (declaredScale != null && declaredScale.compareTo(GPA_MAX) != 0) {
 			return false;
@@ -499,6 +546,23 @@ class AnalysisResultEvaluator {
 			case INELIGIBLE -> "충족하지 못한 필수 자격조건이 있습니다.";
 			case NEEDS_REVIEW -> "확인이 필요한 자격조건이 있습니다.";
 		};
+	}
+
+	record GpaSource(boolean gachonIssuer, boolean conflictingBasis, String body) {
+		boolean hasAlternativeAfter(String quote) {
+			String normalizedQuote = GPA_QUOTE_WHITESPACE.matcher(quote).replaceAll(" ").strip();
+			// A shortened source quote can end just before the alternative condition.
+			return Pattern.compile(Pattern.quote(normalizedQuote) + GPA_ALTERNATIVE_SUFFIX.pattern()).matcher(body).find();
+		}
+
+		static GpaSource from(String organization, String body) {
+			String issuer = organization == null ? "" : organization.strip();
+			boolean gachonIssuer = "가천대학교".equals(issuer) || "가천대".equals(issuer);
+			boolean conflictingBasis = GPA_OTHER_BASIS.matcher(body).find() || GPA_SCALE.matcher(body).results()
+					.map(scale -> scale.group(1) == null ? scale.group(2) : scale.group(1))
+					.anyMatch(scale -> new BigDecimal(scale).compareTo(GPA_MAX) != 0);
+			return new GpaSource(gachonIssuer, conflictingBasis, body);
+		}
 	}
 
 	record Result(EligibilityStatus status, ApplicationPeriodStatus period, List<String> reasons,

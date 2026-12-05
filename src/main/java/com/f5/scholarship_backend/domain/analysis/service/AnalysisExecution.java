@@ -91,7 +91,8 @@ class AnalysisExecution {
 			String body = sourceText == null || requirements.isEmpty() ? "" : normalize(Jsoup.parse(sourceText).text());
 			Predicate<ScholarshipCondition> verifiedBodyQuote = condition -> isVerifiedBodyQuote(condition, body);
 			var result = evaluator.evaluate(profile, requirements, requirementsComplete,
-					job.getCreatedAt(), target.getStartAt(), target.getEndAt(), verifiedBodyQuote);
+					job.getCreatedAt(), target.getStartAt(), target.getEndAt(),
+					AnalysisResultEvaluator.GpaSource.from(target.getOrganization(), body), verifiedBodyQuote);
 			var unresolved = rag.enrich(item.getId().scholarshipId(), target.getVersion(), profile, requirements,
 					result.unresolved(), body, ragDeadline);
 			var sources = evidenceFor(target, result.evidence(), verifiedBodyQuote);

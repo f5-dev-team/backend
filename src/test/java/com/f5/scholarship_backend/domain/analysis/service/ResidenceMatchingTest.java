@@ -78,7 +78,7 @@ class ResidenceMatchingTest {
 		var condition = new ScholarshipCondition(1, 1, "residenceAddress", operator, expected, "주소지 기준", true,
 				quote, null, null, null, null);
 		var profile = json.readTree("{\"residence\":" + residence + "}");
-		return evaluator.evaluate(profile, List.of(condition), true, Instant.EPOCH, null, null, ignored -> false);
+		return evaluator.evaluate(profile, List.of(condition), true, Instant.EPOCH, null, null, null, ignored -> false);
 	}
 
 	private static void assertResult(AnalysisResultEvaluator.Result result, EligibilityStatus status, ConditionReason reason) {
