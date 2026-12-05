@@ -302,8 +302,14 @@ class AnalysisResultEvaluator {
 		if (!target.matches()) {
 			return false;
 		}
+		String names = target.group("names");
+		// A registered department name may itself contain a middle dot.
+		var exactCode = profileProperties.resolveDepartmentCode(names);
+		if (exactCode.isPresent()) {
+			return expectedCodes.equals(Set.of(exactCode.orElseThrow()));
+		}
 		var codes = new HashSet<String>();
-		for (String name : DEPARTMENT_ALTERNATIVES.split(target.group("names"), -1)) {
+		for (String name : DEPARTMENT_ALTERNATIVES.split(names, -1)) {
 			var code = profileProperties.resolveDepartmentCode(name);
 			if (code.isEmpty()) {
 				return false;

@@ -166,6 +166,15 @@ class StudentProfileApiIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.incomeAssessment.year").value(2027));
 
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(profile("ARCHITECTURE", 750, 5, 2026, "TEN_BRACKETS", "4",
+								"2004-06-01", "41", "41130")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.departmentCode").value("ARCHITECTURE"))
+				.andExpect(jsonPath("$.data.grade").value(5));
+		assertProfileValidationError(user, profile("ARCHITECTURE", 750, 6, 2026, "TEN_BRACKETS", "4",
+				"2004-06-01", "41", "41130"));
 		assertProfileValidationError(user, profile("CS", 750, 5, 2026, "TEN_BRACKETS", "4",
 				"2004-06-01", "41", "41130"));
 		assertProfileValidationError(user, profile("BIO", 750, 3, 2026, "TEN_BRACKETS", "4",
