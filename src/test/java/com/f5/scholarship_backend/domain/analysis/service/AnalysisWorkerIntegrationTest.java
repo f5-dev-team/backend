@@ -402,6 +402,71 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void comparesOnlyTheParentDepartmentOfVerifiedNoticeWideRestrictions() {
+		String quote = "공고 전체 필수 지원 자격: 기악과(관현악전공)만 선발.";
+		long notice = addDepartmentNotice("department-specialization", "지원 안내. " + quote, quote, "TEXT", null, true);
+		long structured = addDepartmentNotice("department-specialization-structured", quote, quote,
+				"EQ", "\"INSTRUMENTAL_MUSIC\"", true);
+
+		long otherDepartment = startAnalysis();
+		var instrumentalMusic = profiles.save(userId, json.readValue(PROFILE.replace("\"CS\"", "\"INSTRUMENTAL_MUSIC\""),
+				StudentProfileSaveRequest.class)).profile();
+		long sameDepartment = Long.parseLong(analyses.create(userId, instrumentalMusic.version()).analysisId());
+		var noDepartment = profiles.save(userId, json.readValue(PROFILE.replace("\"CS\"", "null"),
+				StudentProfileSaveRequest.class)).profile();
+		long missingDepartment = Long.parseLong(analyses.create(userId, noDepartment.version()).analysisId());
+
+		for (int job = 0; job < 3; job++) {
+			assertThat(worker.runNext()).isTrue();
+		}
+		for (long scholarship : List.of(notice, structured)) {
+			assertThat(queryResult(otherDepartment, scholarship, "eligibility_status")).isEqualTo("INELIGIBLE");
+			assertThat(queryResult(otherDepartment, scholarship, "unmet_conditions")).contains("CONDITION_NOT_MET");
+			assertThat(queryResult(sameDepartment, scholarship, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			assertThat(queryResult(missingDepartment, scholarship, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			assertThat(queryResult(missingDepartment, scholarship, "unresolved_conditions"))
+					.contains("PROFILE_VALUE_MISSING");
+		}
+	}
+
+	@Test
+	void leavesLocalOptionalOrUnverifiableDepartmentRestrictionsForReview() {
+		String local = "기악과(관현악전공)만 선발";
+		String scoped = "모든 근로지 공통 지원 자격: " + local;
+		long unknownScope = addDepartmentNotice("department-unknown-scope", local, local, "EQ", "\"기악과\"", true);
+		long worksite = addDepartmentNotice("department-worksite-scope", "음악학과 행정실: " + local,
+				"음악학과 행정실: " + local, "TEXT", null, true);
+		long priority = addDepartmentNotice("department-priority", "체육전공 우선 선발", "체육전공 우선 선발",
+				"EQ", "\"PHYSICAL_EDUCATION\"", false);
+		long clipped = addDepartmentNotice("department-clipped", scoped + " 또는 지도교수 추천자",
+				scoped, "TEXT", null, true);
+		long exception = addDepartmentNotice("department-exception", scoped + ". 다만 추천자는 지원 가능.",
+				scoped + ".", "TEXT", null, true);
+		long conflicting = addDepartmentNotice("department-contradictory-code", scoped, scoped,
+				"EQ", "\"VOCAL_MUSIC\"", true);
+		long unverified = addDepartmentNotice("department-unverified", "일반 안내", scoped, "TEXT", null, true);
+		long attachment = addDepartmentNotice("department-attachment", scoped, scoped, "TEXT", null, true);
+		long document = addDocument(attachment, 1, "근로지 상세.pdf", OriginalFileType.PDF, "a");
+		jdbc.update("update scholarship_conditions set source_document_id = ? where scholarship_id = ?", document, attachment);
+
+		long analysis = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+		for (long scholarship : List.of(unknownScope, worksite, clipped, exception, conflicting, unverified, attachment)) {
+			assertThat(queryResult(analysis, scholarship, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			assertThat(queryResult(analysis, scholarship, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
+		}
+		assertThat(queryResult(analysis, priority, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(json.readTree(queryResult(analysis, priority, "unmet_conditions")).isEmpty()).isTrue();
+	}
+
+	private long addDepartmentNotice(String key, String body, String quote, String operator, String expected, boolean required) {
+		long scholarship = addScholarship(key, "READY");
+		setSourceText(scholarship, body);
+		addCondition(scholarship, 1, "department", operator, expected, quote, required);
+		return scholarship;
+	}
+
+	@Test
 	void comparesOnlyVerifiableCumulativeVolunteerMinimumsAndPreservesExactGaps() {
 		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"volunteerMinutes\":750", "\"volunteerMinutes\":1800"),
 				StudentProfileSaveRequest.class)).profile();

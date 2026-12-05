@@ -43,6 +43,9 @@ class AnalysisResultEvaluator {
 			+ "(?<names>.+?)(?:\\s*(?:소속\\s*)?(?:재학생|학생))?\\s*[.。]?\\s*");
 	private static final Pattern DEPARTMENT_ALTERNATIVES = Pattern.compile("(?U)\\s*[,，/]\\s*|\\s+(?:또는|혹은)\\s+");
 	private static final Pattern DEPARTMENT_MIDDLE_DOT = Pattern.compile("[·ㆍ]");
+	private static final Pattern SCOPED_DEPARTMENT_SPECIALIZATION = Pattern.compile(
+			"(?U)\\s*(?:공고\\s*전체|모든\\s*근로지)\\s*(?:공통|필수)\\s*(?:지원\\s*)?(?:자격|조건|대상)\\s*[:：]\\s*"
+			+ "(?<department>[\\p{L}\\d·ㆍ ]+)\\s*\\(\\s*[\\p{L}\\d·ㆍ ]+전공\\s*\\)\\s*만\\s*(?:선발|지원\\s*가능)\\s*[.。]?\\s*");
 	private static final String VOLUNTEER_HOURS = "volunteerHours";
 	private static final BigDecimal MINUTES_PER_HOUR = BigDecimal.valueOf(60);
 	private static final BigInteger THREE = BigInteger.valueOf(3);
@@ -69,7 +72,7 @@ class AnalysisResultEvaluator {
 	private static final Pattern GPA_COMPLEX_RULE = Pattern.compile("또는|혹은|거나|예외|제외|추천|미충족");
 	private static final Pattern GPA_ALTERNATIVE_SUFFIX = Pattern.compile(
 			GPA_SUBJECT + "(?:[,，;(]\\s*)?(?:또는|혹은|이거나|거나)");
-	private static final Pattern GPA_QUOTE_WHITESPACE = Pattern.compile("(?U)\\s+");
+	private static final Pattern NOTICE_WHITESPACE = Pattern.compile("(?U)\\s+");
 	private static final Pattern GACHON_GPA_THRESHOLD = Pattern.compile(
 			"\\s*(?<school>가천대(?:학교)?\\s*(?:의\\s*)?(?:성적증명서\\s*기준\\s*)?)?"
 			+ "(?:(?<period>" + GPA_PERIOD + ")\\s*)?" + GPA_LABEL + GPA_LABEL_END
@@ -91,7 +94,7 @@ class AnalysisResultEvaluator {
 	}
 
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
-			Instant startAt, Instant endAt, GpaSource gpaSource, Predicate<ScholarshipCondition> verifiedBodyQuote) {
+			Instant startAt, Instant endAt, NoticeSource noticeSource, Predicate<ScholarshipCondition> verifiedBodyQuote) {
 		var evaluations = new ArrayList<ConditionEvaluation>();
 		var evidence = new ArrayList<EvaluatedCondition>();
 		var unmet = new ArrayList<ConditionResult>();
@@ -108,9 +111,10 @@ class AnalysisResultEvaluator {
 						? evaluateSpecialEligibility(condition, profile.path("specialEligibility"))
 						: evaluateIncome(condition, profile.path("incomeAssessment"));
 				case RESIDENCE -> evaluateResidence(condition, profile.path("residence"));
+				case DEPARTMENT -> new EvaluatedValue(actual, evaluateDepartment(condition, actual, noticeSource, verifiedBodyQuote));
 				case "other" -> evaluateSpecialEligibility(condition, profile.path("specialEligibility"));
 				case "cumulativeGpa", "previousSemesterGpa" ->
-						new EvaluatedValue(actual, compareGpa(condition, actual, gpaSource, verifiedBodyQuote));
+						new EvaluatedValue(actual, compareGpa(condition, actual, noticeSource, verifiedBodyQuote));
 				default -> new EvaluatedValue(actual, evaluateCondition(condition, actual));
 			};
 			evaluations.add(evaluation.result());
@@ -237,7 +241,7 @@ class AnalysisResultEvaluator {
 		}
 		JsonNode expected = json.readTree(condition.getExpectedValue());
 		return switch (condition.getFieldName()) {
-			case DEPARTMENT -> compareDepartment(condition, actual, expected);
+
 			case "grade" -> compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGrade);
 			case VOLUNTEER_HOURS -> compareVolunteerMinimum(condition, actual, expected);
 			case "enrollmentStatus" -> compareExact(condition, actual, expected,
@@ -280,6 +284,52 @@ class AnalysisResultEvaluator {
 		BigDecimal actualValue = validNumber.test(actual) ? actual.decimalValue() : null;
 		var result = matcher.match(actualValue, NumericOperator.valueOf(operator), expected.decimalValue());
 		return ConditionEvaluation.fromNumeric(condition.getConditionId(), condition.isRequired(), result);
+	}
+
+	private ConditionEvaluation evaluateDepartment(ScholarshipCondition condition, JsonNode actual, NoticeSource noticeSource,
+			Predicate<ScholarshipCondition> verifiedBodyQuote) {
+		String quote = condition.getSourceQuote();
+		if (quote != null) {
+			var target = SCOPED_DEPARTMENT_SPECIALIZATION.matcher(quote);
+			if (target.matches()) {
+				return compareDepartmentSpecialization(condition, actual, target.group("department"),
+						noticeSource, verifiedBodyQuote);
+			}
+		}
+		if ("TEXT".equals(condition.getOperator()) || condition.getExpectedValue() == null) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		return compareDepartment(condition, actual, json.readTree(condition.getExpectedValue()));
+	}
+
+	private ConditionEvaluation compareDepartmentSpecialization(ScholarshipCondition condition, JsonNode actual,
+			String department, NoticeSource noticeSource, Predicate<ScholarshipCondition> verifiedBodyQuote) {
+		var parent = profileProperties.resolveDepartmentCode(department);
+		if (parent.isEmpty() || !condition.isRequired() || noticeSource == null || !verifiedBodyQuote.test(condition)
+				|| !noticeSource.containsCompleteDepartmentRestriction(condition.getSourceQuote())
+				|| !supportsDepartmentSpecialization(condition, parent.orElseThrow())) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		if (actual.isMissingNode() || actual.isNull()) {
+			return review(condition, ConditionReason.PROFILE_VALUE_MISSING);
+		}
+		if (!actual.isString() || !profileProperties.departmentMaxGrades().containsKey(actual.asString())
+				|| parent.orElseThrow().equals(actual.asString())) {
+			return review(condition, ConditionReason.UNSUPPORTED_RULE);
+		}
+		return exactMatch(condition, false);
+	}
+
+	private boolean supportsDepartmentSpecialization(ScholarshipCondition condition, String parent) {
+		if ("TEXT".equals(condition.getOperator())) {
+			return true;
+		}
+		if (condition.getExpectedValue() == null) {
+			return false;
+		}
+		var options = exactOptions(condition.getOperator(), json.readTree(condition.getExpectedValue()));
+		return options.size() == 1 && options.get(0).isString()
+				&& profileProperties.resolveDepartmentCode(options.get(0).asString()).filter(parent::equals).isPresent();
 	}
 
 	private ConditionEvaluation compareDepartment(ScholarshipCondition condition, JsonNode actual, JsonNode expected) {
@@ -383,7 +433,7 @@ class AnalysisResultEvaluator {
 		return value.isNumber() && value.decimalValue().signum() >= 0 && value.decimalValue().compareTo(GPA_MAX) <= 0;
 	}
 
-	private ConditionEvaluation compareGpa(ScholarshipCondition condition, JsonNode actual, GpaSource gpaSource,
+	private ConditionEvaluation compareGpa(ScholarshipCondition condition, JsonNode actual, NoticeSource noticeSource,
 			Predicate<ScholarshipCondition> verifiedBodyQuote) {
 		String operator = condition.getOperator();
 		if ((!"GTE".equals(operator) && !"LTE".equals(operator) && !"EQ".equals(operator))
@@ -395,20 +445,20 @@ class AnalysisResultEvaluator {
 		if (!isGpa(expected) || GPA_OTHER_BASIS.matcher(quote).find() || GPA_COMPLEX_RULE.matcher(quote).find()) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
-		boolean quoteInBody = gpaSource != null && verifiedBodyQuote.test(condition);
-		if (quoteInBody && gpaSource.hasAlternativeAfter(quote)) {
+		boolean quoteInBody = noticeSource != null && verifiedBodyQuote.test(condition);
+		if (quoteInBody && noticeSource.hasAlternativeAfter(quote)) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
 		if (!hasConfirmedGpaScale(condition, expected, quote)
-				&& (!quoteInBody || !usesGachonGpaDefault(condition, expected, quote, gpaSource))) {
+				&& (!quoteInBody || !usesGachonGpaDefault(condition, expected, quote, noticeSource))) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
 		}
 		return compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGpa);
 	}
 
 	private static boolean usesGachonGpaDefault(ScholarshipCondition condition, JsonNode expected, String quote,
-			GpaSource gpaSource) {
-		if (gpaSource.conflictingBasis() || condition.getGpaScale() != null
+			NoticeSource noticeSource) {
+		if (noticeSource.conflictingBasis() || condition.getGpaScale() != null
 				|| GPA_SCALE.matcher(quote).find()) {
 			return false;
 		}
@@ -420,7 +470,7 @@ class AnalysisResultEvaluator {
 		if (period != null && period.startsWith("직전") != "previousSemesterGpa".equals(condition.getFieldName())) {
 			return false;
 		}
-		return threshold.group("school") != null || gpaSource.gachonIssuer();
+		return threshold.group("school") != null || noticeSource.gachonIssuer();
 	}
 
 	private static boolean hasConfirmedGpaScale(ScholarshipCondition condition, JsonNode expected, String quote) {
@@ -548,20 +598,27 @@ class AnalysisResultEvaluator {
 		};
 	}
 
-	record GpaSource(boolean gachonIssuer, boolean conflictingBasis, String body) {
+	record NoticeSource(boolean gachonIssuer, boolean conflictingBasis, String body) {
+		boolean containsCompleteDepartmentRestriction(String quote) {
+			String statement = NOTICE_WHITESPACE.matcher(quote).replaceAll(" ").strip().replaceFirst("[.。]$", "");
+			// Confirm the cited restriction is a standalone sentence and has no attached exception.
+			return Pattern.compile("(?:\\A|[.。]\\s+)" + Pattern.quote(statement.stripTrailing())
+					+ "(?:\\z|[.。](?=\\s|\\z)(?!\\s*(?:단[\\s,，:：]|다만|예외|또는|혹은)))").matcher(body).find();
+		}
+
 		boolean hasAlternativeAfter(String quote) {
-			String normalizedQuote = GPA_QUOTE_WHITESPACE.matcher(quote).replaceAll(" ").strip();
+			String normalizedQuote = NOTICE_WHITESPACE.matcher(quote).replaceAll(" ").strip();
 			// A shortened source quote can end just before the alternative condition.
 			return Pattern.compile(Pattern.quote(normalizedQuote) + GPA_ALTERNATIVE_SUFFIX.pattern()).matcher(body).find();
 		}
 
-		static GpaSource from(String organization, String body) {
+		static NoticeSource from(String organization, String body) {
 			String issuer = organization == null ? "" : organization.strip();
 			boolean gachonIssuer = "가천대학교".equals(issuer) || "가천대".equals(issuer);
 			boolean conflictingBasis = GPA_OTHER_BASIS.matcher(body).find() || GPA_SCALE.matcher(body).results()
 					.map(scale -> scale.group(1) == null ? scale.group(2) : scale.group(1))
 					.anyMatch(scale -> new BigDecimal(scale).compareTo(GPA_MAX) != 0);
-			return new GpaSource(gachonIssuer, conflictingBasis, body);
+			return new NoticeSource(gachonIssuer, conflictingBasis, body);
 		}
 	}
 
