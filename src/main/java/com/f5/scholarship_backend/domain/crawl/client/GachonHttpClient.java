@@ -17,14 +17,21 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class GachonHttpClient implements BoardClient {
+	private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(GachonHttpClient.class);
 	private final CrawlProperties properties;
+	private final CurlCrawlTransport curl;
 	private final HttpClient client;
 	private final CrawlRequestThrottle throttle;
 
 	public GachonHttpClient(CrawlProperties properties) { this(properties, new CrawlRequestThrottle(properties)); }
 
-    @org.springframework.beans.factory.annotation.Autowired
-    public GachonHttpClient(CrawlProperties properties, CrawlRequestThrottle throttle) {
+	public GachonHttpClient(CrawlProperties properties, CrawlRequestThrottle throttle) {
+		this(properties, throttle, new CurlCrawlTransport(false));
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	GachonHttpClient(CrawlProperties properties, CrawlRequestThrottle throttle, CurlCrawlTransport curl) {
+		this.curl = curl;
         this.throttle = throttle;
         this.properties = properties;
 		this.client = HttpClient.newBuilder().connectTimeout(properties.connectTimeout())
@@ -42,7 +49,10 @@ public class GachonHttpClient implements BoardClient {
 				var request = HttpRequest.newBuilder(uri).timeout(properties.requestTimeout())
 						.header("User-Agent", "F5-ScholarshipCrawler/1.0")
 						.header("Accept", "text/html").GET().build();
-				var response = client.send(request, info -> new LimitedBody(properties.maxHtmlBytes()));
+				var response = curl.enabled()
+						? curl.get(uri, "text/html", properties.connectTimeout(), properties.requestTimeout(),
+								properties.maxHtmlBytes(), () -> new java.io.IOException("HTML size limit"))
+						: CurlCrawlTransport.Response.from(client.send(request, info -> new LimitedBody(properties.maxHtmlBytes())));
 				int status = response.statusCode();
 				if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
 					if (++redirects > 3) { throw new CrawlException(); }
@@ -54,11 +64,16 @@ public class GachonHttpClient implements BoardClient {
 				}
 				if (status == 200) {
 					String type = response.headers().firstValue("Content-Type").orElse("");
-					if (!type.toLowerCase().contains("text/html")) { throw new CrawlException(); }
+					if (!type.toLowerCase(java.util.Locale.ROOT).contains("text/html")) {
+						LOG.warn("Crawler HTML response rejected: reason=UNEXPECTED_CONTENT_TYPE");
+						throw new CrawlException();
+					}
 					return new String(response.body(), StandardCharsets.UTF_8);
 				}
-				if (status != 408 && status != 429 && (status < 500 || status > 599)) { throw new CrawlException(); }
-				if (attempt == 2) { throw new CrawlException(); }
+				if (attempt == 2 || (status != 408 && status != 429 && (status < 500 || status > 599))) {
+					LOG.warn("Crawler HTML request failed: httpStatus={}", status);
+					throw new CrawlException();
+				}
 				long delay = attempt == 0 ? 5 : 15;
 				if (status == 429 || status == 503) {
 					delay = Math.max(delay, retryAfter(response.headers().firstValue("Retry-After").orElse("")));
@@ -69,7 +84,10 @@ public class GachonHttpClient implements BoardClient {
 				Thread.currentThread().interrupt();
 				throw new CrawlException();
 			} catch (java.io.IOException exception) {
-				if (Thread.currentThread().isInterrupted() || attempt == 2) { throw new CrawlException(); }
+				if (Thread.currentThread().isInterrupted() || attempt == 2) {
+					LOG.warn("Crawler HTML request failed: reason={}", CurlCrawlTransport.failureReason(exception));
+					throw new CrawlException();
+				}
 				try { sleep(Duration.ofSeconds(attempt == 0 ? 5 : 15)); }
 				catch (InterruptedException interrupted) {
 					Thread.currentThread().interrupt();
