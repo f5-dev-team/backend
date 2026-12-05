@@ -37,7 +37,7 @@ jobs:
 
       # 2. PR 머지 전, 충돌 방지를 위해 브랜치 최신화 여부를 검사합니다.
       - name: Check if branch is up-to-date with base branch
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'develop')
         run: |
           set -euo pipefail
           TARGET_BRANCH="${{ github.base_ref }}"
