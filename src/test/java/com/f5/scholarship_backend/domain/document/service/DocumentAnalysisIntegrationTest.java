@@ -108,9 +108,43 @@ class DocumentAnalysisIntegrationTest {
 				Integer.class, scholarship)).isEqualTo(2);
 		assertThat(jdbc.queryForObject("select source_quote from scholarship_conditions where scholarship_id = ?",
 				String.class, scholarship)).contains("4.3 만점");
-		assertThat(versions.findById(new ScholarshipVersion.Key(scholarship, 1)).orElseThrow()
-				.getRequirementsComplete()).isTrue();
+		var savedVersion = versions.findById(new ScholarshipVersion.Key(scholarship, 1)).orElseThrow();
+		assertThat(savedVersion.getRequirementsComplete()).isTrue();
+		assertThat(savedVersion.getApplicationStartAt()).isNull();
+		assertThat(savedVersion.getApplicationEndAt()).isNull();
+		assertThat(savedVersion.getApplicationPeriodText()).isNull();
 		verify(client, times(1)).read("doc-501");
+	}
+
+	@ParameterizedTest
+	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
+			2026-12-01, 2026-12-10, 12월 모집, 2026-11-30T15:00:00Z, 2026-12-10T14:59:59Z
+			2026-12-01T09:30:00+09:00, 2026-12-10T18:15:14+09:00, 기간 안내, 2026-12-01T00:30:00Z, 2026-12-10T09:15:14Z
+			, , 상시모집, ,
+			, , , ,
+			2026-12-10, 2026-12-01, 기간 확인, ,
+			12.1., 2026-12-10, 기간 안내, , 2026-12-10T14:59:59Z
+			""")
+	void storesApplicationPeriodWithoutDisruptingConditionExtraction(String start, String end, String periodText,
+			String expectedStart, String expectedEnd) {
+		long scholarship = createScholarship("application-period", "[]");
+		var original = result(scholarship, 1, addDocument(scholarship));
+		var completed = new DocumentAnalysisResult(original.analysisId(), original.scholarshipId(),
+				original.scholarshipVersion(), original.processingStatus(), original.requirementsComplete(),
+				original.requirements(), start, end, periodText);
+		when(client.submit(any())).thenReturn(new Accepted("doc-501", "QUEUED"));
+		when(client.read("doc-501")).thenReturn(json.readValue(json.writeValueAsString(completed), DocumentAnalysisResult.class));
+
+		worker.runOnce();
+		pollDue(scholarship);
+		worker.runOnce();
+
+		assertThat(status(scholarship)).isEqualTo("READY");
+		assertThat(conditionCount(scholarship)).isEqualTo(1);
+		var saved = versions.findById(new ScholarshipVersion.Key(scholarship, 1)).orElseThrow();
+		assertThat(saved.getApplicationStartAt()).isEqualTo(expectedStart == null ? null : Instant.parse(expectedStart));
+		assertThat(saved.getApplicationEndAt()).isEqualTo(expectedEnd == null ? null : Instant.parse(expectedEnd));
+		assertThat(saved.getApplicationPeriodText()).isEqualTo(periodText);
 	}
 
 	@Test
