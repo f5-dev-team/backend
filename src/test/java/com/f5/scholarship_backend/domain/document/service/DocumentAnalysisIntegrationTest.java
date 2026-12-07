@@ -124,6 +124,7 @@ class DocumentAnalysisIntegrationTest {
 			, , , ,
 			2026-12-10, 2026-12-01, 기간 확인, ,
 			12.1., 2026-12-10, 기간 안내, , 2026-12-10T14:59:59Z
+			+999999999-12-31T23:59:59-01:00, 2026-12-10, 기간 안내, , 2026-12-10T14:59:59Z
 			""")
 	void storesApplicationPeriodWithoutDisruptingConditionExtraction(String start, String end, String periodText,
 			String expectedStart, String expectedEnd) {

@@ -2,6 +2,7 @@ package com.f5.scholarship_backend.domain.document.service;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -9,7 +10,6 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
@@ -172,7 +172,7 @@ class DocumentAnalysisState {
 					: OffsetDateTime.parse(date).toInstant();
 			int utcYear = instant.atOffset(ZoneOffset.UTC).getYear();
 			return utcYear >= 1000 && utcYear <= 9999 ? instant.truncatedTo(ChronoUnit.MICROS) : null;
-		} catch (DateTimeParseException invalidDate) {
+		} catch (DateTimeException invalidDate) {
 			return null;
 		}
 	}
