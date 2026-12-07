@@ -5,7 +5,8 @@ import java.util.List;
 import tools.jackson.databind.JsonNode;
 
 public record DocumentAnalysisResult(String analysisId, String scholarshipId, Integer scholarshipVersion,
-		String processingStatus, Boolean requirementsComplete, List<Requirement> requirements) {
+		String processingStatus, Boolean requirementsComplete, List<Requirement> requirements,
+		String applicationStartAt, String applicationEndAt, String applicationPeriodText) {
 	public record Accepted(String analysisId, String processingStatus) { }
 
 	public record Requirement(String field, String operator, JsonNode expectedValue, BigDecimal gpaScale,

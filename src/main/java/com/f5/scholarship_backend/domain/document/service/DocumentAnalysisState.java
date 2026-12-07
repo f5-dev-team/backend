@@ -1,8 +1,15 @@
 package com.f5.scholarship_backend.domain.document.service;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
@@ -134,7 +141,40 @@ class DocumentAnalysisState {
 		var validated = requirements.validate(result, claim.scholarshipId(), claim.version(), ids);
 		conditions.saveAll(validated);
 		version.recordConditionExtraction(result.requirementsComplete());
+		recordApplicationPeriod(version, result);
 		scholarship.finishDocumentAnalysis(now());
+	}
+
+	private static void recordApplicationPeriod(ScholarshipVersion version, DocumentAnalysisResult result) {
+		Instant start = parseApplicationDate(result.applicationStartAt(), LocalTime.MIDNIGHT);
+		Instant end = parseApplicationDate(result.applicationEndAt(), LocalTime.of(23, 59, 59));
+		if (start != null && end != null && start.isAfter(end)) {
+			start = null;
+			end = null;
+		}
+		String text = result.applicationPeriodText();
+		if (text != null && (text.isBlank() || text.getBytes(StandardCharsets.UTF_8).length > 65_535)) {
+			text = null;
+		}
+		if (start != null || end != null || text != null) {
+			version.recordApplicationPeriod(start, end, text);
+		}
+	}
+
+	private static Instant parseApplicationDate(String value, LocalTime dateOnlyTime) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		try {
+			String date = value.strip();
+			Instant instant = date.length() == 10
+					? LocalDate.parse(date).atTime(dateOnlyTime).atZone(ZoneId.of("Asia/Seoul")).toInstant()
+					: OffsetDateTime.parse(date).toInstant();
+			int utcYear = instant.atOffset(ZoneOffset.UTC).getYear();
+			return utcYear >= 1000 && utcYear <= 9999 ? instant.truncatedTo(ChronoUnit.MICROS) : null;
+		} catch (DateTimeException invalidDate) {
+			return null;
+		}
 	}
 
 	@Transactional

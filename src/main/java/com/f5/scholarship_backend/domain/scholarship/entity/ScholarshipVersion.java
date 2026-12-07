@@ -67,6 +67,12 @@ public class ScholarshipVersion {
 		requirementsComplete = complete;
 	}
 
+	public void recordApplicationPeriod(Instant start, Instant end, String periodText) {
+		applicationStartAt = start;
+		applicationEndAt = end;
+		applicationPeriodText = periodText;
+	}
+
 	/** 복합 기본키는 JPA 직렬화와 값 동등성을 지원한다. */
 	public record Key(Long scholarshipId, int version) implements Serializable { }
 }
