@@ -797,6 +797,65 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void separatesRequiredAndPreferredFindingsWithoutChangingStoredAnalysisOrTopRanking() throws Exception {
+		long scholarship = addScholarship("separated-findings", "READY");
+		setSourceText(scholarship, "GPA 기준 3.50 이상 4.5 만점; 휴학; 필수 휴학; 추천서 필요");
+		String required = addCondition(scholarship, 1, "cumulativeGpa", "GTE", "3.50",
+				"GPA 기준 3.50 이상 4.5 만점", true);
+		String requiredNonNumeric = addCondition(scholarship, 1, "enrollmentStatus", "EQ", "\"ON_LEAVE\"",
+				"필수 휴학", true);
+		String preferred = addCondition(scholarship, 1, "enrollmentStatus", "EQ", "\"ON_LEAVE\"", "휴학", false);
+		String review = addCondition(scholarship, 1, "other", "TEXT", null, "추천서 필요", false);
+		long eligible = addScholarship("separated-top", "READY");
+		addCondition(eligible, 1, "grade", "EQ", "3", "", true);
+		String topPreferred = addCondition(eligible, 1, "grade", "GTE", "4", "", false);
+		long id = startAnalysis();
+		addVersion(scholarship, 2);
+		jdbc.update("""
+				insert into scholarship_conditions
+				    (scholarship_id, version, condition_id, field_name, operator, expected_value,
+				     description, is_required, source_quote)
+				select scholarship_id, 2, condition_id, field_name, operator, expected_value,
+				       description, not is_required, source_quote
+				from scholarship_conditions where scholarship_id = ? and version = 1
+				""", scholarship);
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(id, scholarship, "unmet_conditions")).contains(required, preferred);
+		assertThat(queryResult(id, scholarship, "unresolved_conditions")).contains(review);
+		assertThat(queryResult(id, eligible, "unmet_conditions")).contains(topPreferred);
+
+		String bearer = authorization(userId, UserRole.USER);
+		mockMvc.perform(get(recommendationsUrl(id)).header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items[?(@.scholarshipId == '%s')].unmetConditions[0,1].conditionId"
+						.formatted(scholarship), containsInAnyOrder(required, requiredNonNumeric)))
+				.andExpect(jsonPath("$.data.items[?(@.scholarshipId == '%s')].unresolvedConditions[0].conditionId"
+						.formatted(scholarship)).isEmpty());
+		mockMvc.perform(get(recommendationsUrl(id) + "/top").header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(Long.toString(eligible))))
+				.andExpect(jsonPath("$.data.items[0].unmetConditions").isEmpty());
+
+		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(jsonPath("$.data.scholarshipVersion").value(1))
+				.andExpect(jsonPath("$.data.evidenceStatus").value("AVAILABLE"))
+				.andExpect(jsonPath("$.data.items[?(@.conditionId == '%s')].required".formatted(required), contains(true)))
+				.andExpect(jsonPath("$.data.items[?(@.conditionId == '%s')].required".formatted(preferred), contains(false)))
+				.andExpect(jsonPath("$.data.items[?(@.conditionId == '%s')].required".formatted(review), contains(false)))
+				.andExpect(jsonPath("$.data.requiredConditions[?(@.conditionId == '%s')].gap".formatted(required),
+						contains(0.2)))
+				.andExpect(jsonPath("$.data.requiredConditions[?(@.conditionId == '%s')].actualValue"
+						.formatted(requiredNonNumeric), contains("ENROLLED")))
+				.andExpect(jsonPath("$.data.preferredConditions[*].conditionId", containsInAnyOrder(preferred, review)))
+				.andExpect(jsonPath("$.data.preferredConditions[?(@.conditionId == '%s')].actualValue"
+						.formatted(preferred), contains("ENROLLED")))
+				.andExpect(jsonPath("$.data.preferredConditions[?(@.conditionId == '%s')].reasonCode"
+						.formatted(review), contains("UNSUPPORTED_RULE")));
+	}
+
+	@Test
 	void evidenceLookupReturnsStoredAiOpinionsByCondition() throws Exception {
 		long scholarship = addScholarship("ai-evidence", "READY");
 		long id = startAnalysis();
@@ -807,7 +866,7 @@ class AnalysisWorkerIntegrationTest {
 				  {"conditionId":"condition-a","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
 				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review","aiOpinion":{"status":"MET","reason":"possible",
 				    "evidence":[{"quote":"notice quote","sourceLocation":{"documentId":null,"page":null,"section":null}}]}},
-				  {"conditionId":"condition-b","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
+				  {"conditionId":"condition-b","field":"grade","required":false,"actualValue":null,"expectedDescription":"check",
 				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review","aiOpinion":{"status":"NEEDS_REVIEW","reason":"unknown","evidence":[]}},
 				  {"conditionId":"condition-c","field":"grade","required":true,"actualValue":null,"expectedDescription":"check",
 				    "gap":null,"unit":null,"reasonCode":"UNSUPPORTED_RULE","message":"review"}
@@ -820,6 +879,9 @@ class AnalysisWorkerIntegrationTest {
 				.andExpect(jsonPath("$.data.aiOpinions.condition-a.reason").value("possible"))
 				.andExpect(jsonPath("$.data.aiOpinions.condition-a.evidence[0].quote").value("notice quote"))
 				.andExpect(jsonPath("$.data.aiOpinions.condition-b.status").value("NEEDS_REVIEW"))
+				.andExpect(jsonPath("$.data.requiredConditions[0].aiOpinion.status").value("MET"))
+				.andExpect(jsonPath("$.data.preferredConditions[0].conditionId").value("condition-b"))
+				.andExpect(jsonPath("$.data.preferredConditions[0].aiOpinion.status").value("NEEDS_REVIEW"))
 				.andExpect(jsonPath("$.data.aiOpinions.condition-c").doesNotExist());
 	}
 
@@ -952,6 +1014,7 @@ class AnalysisWorkerIntegrationTest {
 				.andExpect(jsonPath("$.data.message").value(nullValue()))
 				.andExpect(jsonPath("$.data.items[*].quote", contains("3학년 학생", "게시글의 지원 대상")))
 				.andExpect(jsonPath("$.data.items[0].conditionId").value(condition))
+				.andExpect(jsonPath("$.data.items[0].required").value(true))
 				.andExpect(jsonPath("$.data.items[0].documentId").value(Long.toString(document)))
 				.andExpect(jsonPath("$.data.items[0].page").value(2))
 				.andExpect(jsonPath("$.data.items[0].section").value("지원 자격"))

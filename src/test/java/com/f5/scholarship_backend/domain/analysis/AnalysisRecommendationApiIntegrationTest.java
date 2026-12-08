@@ -301,12 +301,17 @@ class AnalysisRecommendationApiIntegrationTest {
 		complete(analysisId, half, EligibilityStatus.NEEDS_REVIEW,
 				List.of(review(halfConditions.get(0).getConditionId())),
 				List.of(review(halfConditions.get(0).getConditionId()),
-						review(optional.getConditionId()), wholeNoticeReview()));
+						new ConditionResult(optional.getConditionId(), "grade", false, null, "optional", null, null,
+								ConditionReason.PROFILE_VALUE_MISSING, "optional review"), wholeNoticeReview()));
 
 		mvc.perform(get(topUrl(analysisId)).header("Authorization", bearer(owner)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(
-						Long.toString(half), Long.toString(zero), Long.toString(unknown))));
+						Long.toString(half), Long.toString(zero), Long.toString(unknown))))
+				.andExpect(jsonPath("$.data.items[0].unresolvedConditions[0].conditionId")
+						.value(halfConditions.get(0).getConditionId()))
+				.andExpect(jsonPath("$.data.items[0].unresolvedConditions[1].conditionId").value(nullValue()))
+				.andExpect(jsonPath("$.data.items[0].unresolvedConditions.length()").value(2));
 	}
 
 	@Test

@@ -216,11 +216,19 @@ public class AnalysisService {
 				.map(document -> new Document(document.getDocumentId().toString(), document.getFileName(),
 						document.getFileType()))
 				.toList();
+		var requiredByCondition = conditions.findByScholarshipIdAndVersionOrderByConditionId(id, version).stream()
+				.collect(Collectors.toMap(ScholarshipCondition::getConditionId, ScholarshipCondition::isRequired));
+		var unmet = readConditions(target.getUnmetConditions());
+		var unresolved = readConditions(target.getUnresolvedConditions());
+		var findings = Stream.concat(unmet.stream(), unresolved.stream())
+				.sorted(Comparator.comparing(ConditionResult::conditionId, Comparator.nullsLast(Comparator.naturalOrder())))
+				.toList();
 
 		EvidenceStatus status = target.getEvidenceStatus();
 		List<Evidence> results = status == EvidenceStatus.UNAVAILABLE ? List.of()
 				: evidence.findByAnalysisIdAndScholarshipIdAndScholarshipVersionOrderByIdAsc(job.getId(), id, version)
 						.stream().map(item -> new Evidence(item.getConditionId(),
+								requiredByCondition.get(item.getConditionId()),
 								item.getDocumentId() == null ? null : item.getDocumentId().toString(),
 								item.getQuote(), item.getExplanation(), item.getPageNumber(), item.getSectionLabel(),
 								item.getSourceUrl()))
@@ -239,15 +247,15 @@ public class AnalysisService {
 			};
 		}
 		var aiOpinions = new LinkedHashMap<String, AiOpinion>();
-		if (target.getUnresolvedConditions() != null) {
-			for (var condition : json.readValue(target.getUnresolvedConditions(), CONDITIONS_TYPE)) {
-				if (condition.conditionId() != null && condition.aiOpinion() != null) {
-					aiOpinions.put(condition.conditionId(), condition.aiOpinion());
-				}
+		for (var condition : unresolved) {
+			if (condition.conditionId() != null && condition.aiOpinion() != null) {
+				aiOpinions.put(condition.conditionId(), condition.aiOpinion());
 			}
 		}
 		return new AnalysisEvidenceResponse(job.getId().toString(), Long.toString(id), version, status,
-				target.getSourceUrl(), documents, results, aiOpinions, json.readValue(target.getReasons(), REASONS_TYPE), message);
+				target.getSourceUrl(), documents, results, aiOpinions, json.readValue(target.getReasons(), REASONS_TYPE),
+				message, findings.stream().filter(ConditionResult::required).toList(),
+				findings.stream().filter(condition -> !condition.required()).toList());
 	}
 
 	private AnalysisJob findCompletedOwnedJob(String userId, String analysisId) {
@@ -272,8 +280,13 @@ public class AnalysisService {
 				atUtc(row.getApplicationEndAt()), row.getApplicationPeriodText(), dDay(row.getApplicationEndAt()),
 				row.getUserState() == UserScholarshipState.BOOKMARKED, false, row.getEligibilityStatus(),
 				row.getApplicationPeriodStatus(), row.getApplicationPeriodMessage(),
-				json.readValue(row.getReasons(), REASONS_TYPE), json.readValue(row.getUnmetConditions(), CONDITIONS_TYPE),
-				json.readValue(row.getUnresolvedConditions(), CONDITIONS_TYPE));
+				json.readValue(row.getReasons(), REASONS_TYPE),
+				readConditions(row.getUnmetConditions()).stream().filter(ConditionResult::required).toList(),
+				readConditions(row.getUnresolvedConditions()).stream().filter(ConditionResult::required).toList());
+	}
+
+	private List<ConditionResult> readConditions(String value) {
+		return value == null ? List.of() : json.readValue(value, CONDITIONS_TYPE);
 	}
 
 	private Long dDay(Instant applicationEndAt) {
