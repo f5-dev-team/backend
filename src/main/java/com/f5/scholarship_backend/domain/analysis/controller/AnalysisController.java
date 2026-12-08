@@ -7,6 +7,7 @@ import com.f5.scholarship_backend.domain.analysis.dto.AnalysisCreateResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisEvidenceResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisRecommendationsResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse;
+import com.f5.scholarship_backend.domain.analysis.enums.RecommendationSort;
 import com.f5.scholarship_backend.domain.analysis.service.AnalysisService;
 import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
 import com.f5.scholarship_backend.global.config.RequestIdFilter;
@@ -69,8 +70,11 @@ public class AnalysisController implements AnalysisControllerDocs {
 			@RequestParam(defaultValue = "0") int page,
 			@RequestParam(defaultValue = "20") int size,
 			@RequestParam(required = false) EligibilityStatus eligibilityStatus,
+			@RequestParam(defaultValue = "LATEST") RecommendationSort sort,
 			Principal principal, HttpServletRequest servletRequest) {
-		var result = analysisService.findRecommendations(requireUserId(principal), analysisId, page, size, eligibilityStatus);
+		var result = analysisService.findRecommendations(requireUserId(principal), analysisId, page, size,
+				eligibilityStatus, sort);
+
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
 				.body(ApiResponse.of(result, RequestIdFilter.getRequestId(servletRequest)));
 	}

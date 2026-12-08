@@ -2,7 +2,9 @@ package com.f5.scholarship_backend.domain.analysis.service;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -25,6 +27,7 @@ import com.f5.scholarship_backend.domain.analysis.entity.AnalysisJob;
 import com.f5.scholarship_backend.domain.analysis.enums.AnalysisExclusionReason;
 import com.f5.scholarship_backend.domain.analysis.enums.AnalysisStatus;
 import com.f5.scholarship_backend.domain.analysis.enums.EvidenceStatus;
+import com.f5.scholarship_backend.domain.analysis.enums.RecommendationSort;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisEvidenceRepository;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository.RecommendationRow;
@@ -33,6 +36,7 @@ import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepo
 import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository.AnalysisCandidate;
+import com.f5.scholarship_backend.domain.scholarship.enums.UserScholarshipState;
 import com.f5.scholarship_backend.domain.student.dto.StudentProfileResponse;
 import com.f5.scholarship_backend.domain.student.service.StudentProfileService;
 import com.f5.scholarship_backend.global.exception.BusinessException;
@@ -47,6 +51,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class AnalysisService {
+	private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 	private static final TypeReference<List<String>> REASONS_TYPE = new TypeReference<>() { };
 	private static final TypeReference<List<ConditionResult>> CONDITIONS_TYPE = new TypeReference<>() { };
 	private final StudentProfileService profiles;
@@ -118,15 +123,33 @@ public class AnalysisService {
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public AnalysisRecommendationsResponse findRecommendations(String userId, String analysisId,
 			int page, int size, EligibilityStatus eligibilityStatus) {
+		return findRecommendations(userId, analysisId, page, size, eligibilityStatus, RecommendationSort.LATEST);
+	}
+
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public AnalysisRecommendationsResponse findRecommendations(String userId, String analysisId,
+			int page, int size, EligibilityStatus eligibilityStatus, RecommendationSort sort) {
 		if (page < 0 || size < 1 || size > 100) {
 			throw new BusinessException(ErrorCode.VALIDATION_ERROR);
 		}
 		var job = findCompletedOwnedJob(userId, analysisId);
-		long total = items.countRecommendations(job.getId(), eligibilityStatus);
+		long accountId = job.getUserId();
+		long total = items.countRecommendations(job.getId(), accountId, eligibilityStatus,
+				UserScholarshipState.HIDDEN);
 		long totalPages = total == 0 ? 0 : (total - 1) / size + 1;
-		List<Recommendation> recommendations = page >= totalPages ? List.of()
-				: items.findRecommendations(job.getId(), eligibilityStatus, PageRequest.of(page, size)).stream()
-						.map(this::toRecommendation).toList();
+		RecommendationSort requestedSort = sort == null ? RecommendationSort.LATEST : sort;
+		List<Recommendation> recommendations;
+		if (page >= totalPages) {
+			recommendations = List.of();
+		} else {
+			var pageable = PageRequest.of(page, size);
+			var rows = requestedSort == RecommendationSort.DEADLINE_ASC
+					? items.findRecommendationsDeadline(job.getId(), accountId, eligibilityStatus,
+							UserScholarshipState.HIDDEN, pageable)
+					: items.findRecommendationsLatest(job.getId(), accountId, eligibilityStatus,
+							UserScholarshipState.HIDDEN, pageable);
+			recommendations = rows.stream().map(this::toRecommendation).toList();
+		}
 		return new AnalysisRecommendationsResponse(job.getId().toString(), job.getProfileVersion(),
 				recommendations, page, size, total, totalPages);
 	}
@@ -194,10 +217,21 @@ public class AnalysisService {
 
 	private Recommendation toRecommendation(RecommendationRow row) {
 		return new Recommendation(row.getScholarshipId().toString(), row.getScholarshipVersion(),
-				row.getTitle(), atUtc(row.getApplicationEndAt()), row.getEligibilityStatus(),
+				row.getTitle(), row.getPublishedDate(), atUtc(row.getApplicationStartAt()),
+				atUtc(row.getApplicationEndAt()), row.getApplicationPeriodText(), dDay(row.getApplicationEndAt()),
+				row.getUserState() == UserScholarshipState.BOOKMARKED, false, row.getEligibilityStatus(),
 				row.getApplicationPeriodStatus(), row.getApplicationPeriodMessage(),
 				json.readValue(row.getReasons(), REASONS_TYPE), json.readValue(row.getUnmetConditions(), CONDITIONS_TYPE),
 				json.readValue(row.getUnresolvedConditions(), CONDITIONS_TYPE));
+	}
+
+	private Long dDay(Instant applicationEndAt) {
+		if (applicationEndAt == null) {
+			return null;
+		}
+		LocalDate today = LocalDate.now(clock.withZone(KOREA));
+		LocalDate deadline = applicationEndAt.atZone(KOREA).toLocalDate();
+		return ChronoUnit.DAYS.between(today, deadline);
 	}
 
 	private String snapshot(StudentProfileResponse profile) {

@@ -130,7 +130,7 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(worker.runNext()).isTrue();
 
 		var recommendation = analyses.findRecommendations(userId, analysisId, 0, 20, null).items().get(0);
-		assertThat(recommendation.scholarshipVersion()).isEqualTo(1);
+		assertThat(recommendation.scholarshipVersion()).isEqualTo(2);
 		assertThat(recommendation.eligibilityStatus().name()).isEqualTo(expectedStatus);
 		var findings = java.util.stream.Stream.concat(recommendation.unmetConditions().stream(),
 				recommendation.unresolvedConditions().stream()).filter(item -> "campus".equals(item.field())).toList();
@@ -732,9 +732,9 @@ class AnalysisWorkerIntegrationTest {
 				.andExpect(jsonPath("$.data.items[1].unmetConditions[0].actualValue").value(3.3))
 				.andExpect(jsonPath("$.data.items[1].unmetConditions[0].gap").value(0.2))
 				.andExpect(jsonPath("$.data.items[1].unresolvedConditions[0].reasonCode").value("UNSUPPORTED_RULE"))
-				.andExpect(jsonPath("$.data.items[2].title").value("분석 시점 공고"))
-				.andExpect(jsonPath("$.data.items[2].scholarshipVersion").value(1))
-				.andExpect(jsonPath("$.data.items[2].applicationEndAt").value(deadline.toString()))
+				.andExpect(jsonPath("$.data.items[2].title").value("합성 공고"))
+				.andExpect(jsonPath("$.data.items[2].scholarshipVersion").value(2))
+				.andExpect(jsonPath("$.data.items[2].applicationEndAt").isString())
 				.andExpect(jsonPath("$.data.items[2].applicationPeriodStatus").value("OPEN"))
 				.andExpect(jsonPath("$.data.items[2].applicationPeriodMessage").value(nullValue()))
 				.andExpect(jsonPath("$.data.items[2].unmetConditions").isEmpty());

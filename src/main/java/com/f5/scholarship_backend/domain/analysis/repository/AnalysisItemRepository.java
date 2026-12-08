@@ -1,6 +1,7 @@
 package com.f5.scholarship_backend.domain.analysis.repository;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import com.f5.scholarship_backend.domain.analysis.entity.AnalysisItem;
@@ -8,6 +9,7 @@ import com.f5.scholarship_backend.domain.analysis.enums.AnalysisExclusionReason;
 import com.f5.scholarship_backend.domain.analysis.enums.ApplicationPeriodStatus;
 import com.f5.scholarship_backend.domain.analysis.enums.EvidenceStatus;
 import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
+import com.f5.scholarship_backend.domain.scholarship.enums.UserScholarshipState;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -65,6 +67,57 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 			""" + COMPLETED_RECOMMENDATIONS + "order by i.scholarshipId desc")
 	List<RecommendationRow> findRecommendations(long analysisId, EligibilityStatus eligibilityStatus, Pageable page);
 
+	String LATEST_RECOMMENDATIONS = """
+			from AnalysisItem i
+			join ScholarshipVersion v on v.scholarshipId = i.scholarshipId
+			where i.analysisId = :analysisId and i.exclusionReason is null and i.resultCompletedAt is not null
+			  and v.version = (select max(latest.version) from ScholarshipVersion latest
+			                   where latest.scholarshipId = i.scholarshipId)
+			  and (:eligibilityStatus is null or i.eligibilityStatus = :eligibilityStatus)
+			  and not exists (select 1 from UserScholarshipStateEntity us
+			                  where us.userId = :userId and us.scholarshipId = i.scholarshipId
+			                    and us.state = :hiddenState)
+			""";
+
+	@Query("select count(i) " + LATEST_RECOMMENDATIONS)
+	long countRecommendations(long analysisId, long userId, EligibilityStatus eligibilityStatus,
+			UserScholarshipState hiddenState);
+
+	String RECOMMENDATION_PROJECTION = """
+			select i.scholarshipId as scholarshipId, v.version as scholarshipVersion,
+			       v.title as title, v.publishedDate as publishedDate,
+			       v.applicationStartAt as applicationStartAt, v.applicationEndAt as applicationEndAt,
+			       v.applicationPeriodText as applicationPeriodText, us.state as userState,
+			       i.eligibilityStatus as eligibilityStatus, i.applicationPeriodStatus as applicationPeriodStatus,
+			       i.applicationPeriodMessage as applicationPeriodMessage, i.reasons as reasons,
+			       i.unmetConditions as unmetConditions, i.unresolvedConditions as unresolvedConditions
+			from AnalysisItem i
+			join ScholarshipVersion v on v.scholarshipId = i.scholarshipId
+			left join UserScholarshipStateEntity us
+			    on us.userId = :userId and us.scholarshipId = i.scholarshipId
+			where i.analysisId = :analysisId and i.exclusionReason is null and i.resultCompletedAt is not null
+			  and v.version = (select max(latest.version) from ScholarshipVersion latest
+			                   where latest.scholarshipId = i.scholarshipId)
+			  and (:eligibilityStatus is null or i.eligibilityStatus = :eligibilityStatus)
+			  and not exists (select 1 from UserScholarshipStateEntity hidden
+			                  where hidden.userId = :userId and hidden.scholarshipId = i.scholarshipId
+			                    and hidden.state = :hiddenState)
+			""";
+
+	@Query(RECOMMENDATION_PROJECTION + """
+			order by case when v.publishedDate is null then 1 else 0 end,
+			         v.publishedDate desc, i.scholarshipId desc
+			""")
+	List<RecommendationRow> findRecommendationsLatest(long analysisId, long userId,
+			EligibilityStatus eligibilityStatus, UserScholarshipState hiddenState, Pageable page);
+
+	@Query(RECOMMENDATION_PROJECTION + """
+			order by case when v.applicationEndAt is null then 1 else 0 end,
+			         v.applicationEndAt asc, i.scholarshipId desc
+			""")
+	List<RecommendationRow> findRecommendationsDeadline(long analysisId, long userId,
+			EligibilityStatus eligibilityStatus, UserScholarshipState hiddenState, Pageable page);
+
 	@Query("""
 			select i.scholarshipVersion as scholarshipVersion, i.evidenceStatus as evidenceStatus,
 			       i.evidenceMessage as evidenceMessage, v.sourceUrl as sourceUrl,
@@ -85,7 +138,11 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 		Long getScholarshipId();
 		int getScholarshipVersion();
 		String getTitle();
+		LocalDate getPublishedDate();
+		Instant getApplicationStartAt();
 		Instant getApplicationEndAt();
+		String getApplicationPeriodText();
+		UserScholarshipState getUserState();
 		EligibilityStatus getEligibilityStatus();
 		ApplicationPeriodStatus getApplicationPeriodStatus();
 		String getApplicationPeriodMessage();
