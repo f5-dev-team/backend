@@ -164,16 +164,16 @@ class AuthAndProfileE2ETest {
 				.andExpect(jsonPath("$.data.version").value(2));
 		MvcResult allNullProfile = mockMvc.perform(get(PROFILE_URL).header("Authorization", authorization))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.data", aMapWithSize(13)))
+				.andExpect(jsonPath("$.data", aMapWithSize(14)))
 				.andReturn();
 		Map<String, Object> allNullData = JsonPath.<Map<String, Object>>read(
 				allNullProfile.getResponse().getContentAsString(), "$.data");
 		assertThat(allNullData).containsKeys("departmentCode", "grade", "enrollmentStatus",
 				"cumulativeGpa", "previousSemesterGpa", "incomeAssessment", "specialEligibility",
-				"volunteerMinutes", "birthDate", "residence", "gender", "version", "updatedAt");
+				"volunteerMinutes", "birthDate", "residence", "gender", "nationalityType", "version", "updatedAt");
 		for (String field : List.of("departmentCode", "grade", "enrollmentStatus", "cumulativeGpa",
 				"previousSemesterGpa", "incomeAssessment", "specialEligibility", "volunteerMinutes",
-				"birthDate", "residence", "gender")) {
+				"birthDate", "residence", "gender", "nationalityType")) {
 			assertThat(allNullData).containsEntry(field, null);
 		}
 	}

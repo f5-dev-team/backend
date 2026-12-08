@@ -204,6 +204,7 @@ public class AnalysisService {
 		ObjectNode snapshot = json.valueToTree(profile);
 		snapshot.remove("version");
 		snapshot.remove("updatedAt");
+		snapshot.remove("nationalityType");
 		return json.writeValueAsString(snapshot);
 	}
 
