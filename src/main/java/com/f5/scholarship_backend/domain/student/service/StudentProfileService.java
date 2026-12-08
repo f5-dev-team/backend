@@ -12,6 +12,7 @@ import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest;
 import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest.ResidenceStatus;
 import com.f5.scholarship_backend.domain.student.entity.StudentProfile;
 import com.f5.scholarship_backend.domain.student.entity.StudentProfileData;
+import com.f5.scholarship_backend.domain.student.enums.NationalityType;
 import com.f5.scholarship_backend.domain.student.repository.StudentProfileRepository;
 import com.f5.scholarship_backend.domain.user.repository.UserRepository;
 import com.f5.scholarship_backend.global.exception.BusinessException;
@@ -49,9 +50,16 @@ public class StudentProfileService {
 		requireStudent(profiles.lockAccountRole(accountId));
 		validateProfile(request);
 
-		StudentProfileData data = StudentProfileData.from(request);
-		var savedAt = clock.instant();
 		var existing = profiles.findById(accountId);
+		var submittedNationality = request.nationalityType();
+		NationalityType nationalityType;
+		if (submittedNationality == null) {
+			nationalityType = existing.map(StudentProfile::nationalityType).orElse(null);
+		} else {
+			nationalityType = submittedNationality.isNull() ? null : NationalityType.valueOf(submittedNationality.asString());
+		}
+		StudentProfileData data = StudentProfileData.from(request, nationalityType);
+		var savedAt = clock.instant();
 		if (existing.isEmpty()) {
 			try {
 				var created = profiles.saveAndFlush(StudentProfile.create(

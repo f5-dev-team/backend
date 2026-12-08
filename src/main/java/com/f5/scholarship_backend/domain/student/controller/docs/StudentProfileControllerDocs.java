@@ -18,7 +18,8 @@ import org.springframework.http.ResponseEntity;
 public interface StudentProfileControllerDocs {
 	/** 학생 정보 전체 저장 API의 요청·응답 및 인증 요구를 문서화한다. */
 	@Operation(operationId = "saveStudentProfile", summary = "학생 정보 저장·전체 교체",
-			description = "최상위 키를 모두 전달하며 미입력 값은 null입니다. 최초 저장은 201, 기존 정보 교체는 200입니다. "
+			description = "nationalityType 외의 최상위 키는 모두 전달하며 미입력 값은 null입니다. "
+					+ "nationalityType 생략 시 기존 값을 유지하고 명시적 null이면 지웁니다. 최초 저장은 201, 교체는 200입니다. "
 					+ "동일 값 재저장 시 버전과 갱신 시각을 유지합니다.")
 	@SecurityRequirement(name = "bearerAuth")
 	@ApiResponses({

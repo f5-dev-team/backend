@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import com.f5.scholarship_backend.domain.student.dto.StudentProfileResponse;
+import com.f5.scholarship_backend.domain.student.enums.NationalityType;
 import com.f5.scholarship_backend.domain.user.entity.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
@@ -61,6 +62,10 @@ public class StudentProfile {
 
 	public StudentProfileResponse toResponse() {
 		return storedData().toResponse(version, updatedAt.atZone(KOREA).toOffsetDateTime());
+	}
+
+	public NationalityType nationalityType() {
+		return storedData().nationalityType();
 	}
 
 	private StudentProfileData storedData() {
