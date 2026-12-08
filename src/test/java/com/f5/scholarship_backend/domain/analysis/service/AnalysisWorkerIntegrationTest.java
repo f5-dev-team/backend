@@ -7,8 +7,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -854,11 +856,52 @@ class AnalysisWorkerIntegrationTest {
 						contains(0.2)))
 				.andExpect(jsonPath("$.data.requiredConditions[?(@.conditionId == '%s')].actualValue"
 						.formatted(requiredNonNumeric), contains("ENROLLED")))
-				.andExpect(jsonPath("$.data.preferredConditions[*].conditionId", containsInAnyOrder(preferred, review)))
+				.andExpect(jsonPath("$.data.preferredConditions[*].conditionId",
+						contains(Stream.of(preferred, review).sorted().toArray(String[]::new))))
 				.andExpect(jsonPath("$.data.preferredConditions[?(@.conditionId == '%s')].actualValue"
 						.formatted(preferred), contains("ENROLLED")))
 				.andExpect(jsonPath("$.data.preferredConditions[?(@.conditionId == '%s')].reasonCode"
 						.formatted(review), contains("UNSUPPORTED_RULE")));
+	}
+
+	@Test
+	void sortsOnlyTextFindingsByPriorityFromTheAnalyzedVersion() throws Exception {
+		long scholarship = addScholarship("ranked-evidence", "READY");
+		String first = addCondition(scholarship, 1, "other", "TEXT", null, "추천서 필요", true);
+		String tiedA = addCondition(scholarship, 1, "other", "TEXT", null, "면접 필요", true);
+		String tiedB = addCondition(scholarship, 1, "other", "TEXT", null, "자격증 필요", true);
+		String unranked = addCondition(scholarship, 1, "other", "TEXT", null, "서류 필요", true);
+		String structured = addCondition(scholarship, 1, "grade", "GTE", "4", "", true);
+		String preferred = addCondition(scholarship, 1, "other", "TEXT", null, "수상자 우대", false);
+		String preferredUnranked = addCondition(scholarship, 1, "other", "TEXT", null, "봉사자 우대", false);
+		jdbc.update("""
+				update scholarship_conditions
+				set priority = case when condition_id = ? then 0 when condition_id in (?, ?) then 1 else 2 end
+				where scholarship_id = ? and version = 1 and condition_id in (?, ?, ?, ?, ?)
+				""", structured, first, preferred, scholarship, structured, first, preferred, tiedA, tiedB);
+		long id = startAnalysis();
+		addVersion(scholarship, 2);
+		jdbc.update("""
+				insert into scholarship_conditions
+				    (scholarship_id, version, condition_id, field_name, operator, expected_value,
+				     description, is_required, source_quote, priority)
+				select scholarship_id, 2, condition_id, field_name, operator, expected_value,
+				       description, is_required, source_quote, case when condition_id = ? then 0 else null end
+				from scholarship_conditions where scholarship_id = ? and version = 1
+				""", unranked, scholarship);
+		assertThat(worker.runNext()).isTrue();
+
+		var expectedRequired = new ArrayList<String>();
+		expectedRequired.add(first);
+		expectedRequired.addAll(Stream.of(tiedA, tiedB).sorted().toList());
+		expectedRequired.addAll(Stream.of(unranked, structured).sorted().toList());
+		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", authorization(userId, UserRole.USER)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.scholarshipVersion").value(1))
+				.andExpect(jsonPath("$.data.requiredConditions[*].conditionId", contains(expectedRequired.toArray(String[]::new))))
+				.andExpect(jsonPath("$.data.preferredConditions[*].conditionId", contains(preferred, preferredUnranked)))
+				.andExpect(jsonPath("$.data.requiredConditions[?(@.conditionId == '%s')].gap"
+						.formatted(structured), contains(1)));
 	}
 
 	@Test

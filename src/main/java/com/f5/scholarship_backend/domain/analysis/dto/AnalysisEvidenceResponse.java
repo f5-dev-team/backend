@@ -16,9 +16,9 @@ public record AnalysisEvidenceResponse(
 		Map<String, AiOpinion> aiOpinions,
 		@Schema(description = "분석 시점 판정 사유. 제목 태그를 판정한 캠퍼스 사유를 포함할 수 있습니다.") List<String> reasons,
 		@Schema(nullable = true) String message,
-		@Schema(description = "분석 당시 필수조건의 미충족·미확인 판정 결과. 조건 ID 순, ID 없는 결과는 마지막")
+		@Schema(description = "분석 당시 필수조건의 미충족·미확인 결과. TEXT 우선순위 오름차순(값 없음은 뒤), 동률은 조건 ID 순(ID 없음은 마지막)")
 		List<ConditionResult> requiredConditions,
-		@Schema(description = "분석 당시 우대조건의 미충족·미확인 판정 결과. 조건 ID 순")
+		@Schema(description = "분석 당시 우대조건의 미충족·미확인 결과. TEXT 우선순위 오름차순(값 없음은 뒤), 동률은 조건 ID 순(ID 없음은 마지막)")
 		List<ConditionResult> preferredConditions
 ) {
 	public record Document(String documentId, String fileName, String fileType) { }
