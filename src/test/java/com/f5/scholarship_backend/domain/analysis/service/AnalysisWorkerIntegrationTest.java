@@ -34,6 +34,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -99,7 +101,7 @@ class AnalysisWorkerIntegrationTest {
 		}
 	}
 
-	@org.junit.jupiter.params.ParameterizedTest
+	@ParameterizedTest
 	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
 			[글로벌] [글로벌] 합성 공고, CS, true, ELIGIBLE, ,
 			[메디컬] 합성 공고, CS, true, INELIGIBLE, CONDITION_NOT_MET,
@@ -149,8 +151,9 @@ class AnalysisWorkerIntegrationTest {
 				.isEqualTo(recommendation.reasons());
 	}
 
-	@Test
-	void completesFromPinnedVersionsAndPersistsAllOutcomeTypes() {
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	void completesFromPinnedVersionsAndPersistsAllOutcomeTypes(boolean withPriority) {
 		long eligible = addScholarship("eligible", "READY");
 		addCondition(eligible, 1, "grade", "IN", "[2,3]", "", true);
 		addCondition(eligible, 1, "enrollmentStatus", "EQ", "\"ENROLLED\"", "", true);
@@ -163,6 +166,9 @@ class AnalysisWorkerIntegrationTest {
 		addCondition(needsReview, 1, "cumulativeGpa", "GTE", "4.00", "4.00 이상(4.3 만점)", true);
 		long empty = addScholarship("empty", "READY");
 		long pending = addScholarship("pending", "PENDING");
+		if (withPriority) {
+			jdbc.update("update scholarship_conditions set priority = 1");
+		}
 
 		long id = startAnalysis();
 		profiles.save(userId, json.readValue(PROFILE.replace("\"grade\":3", "\"grade\":1"), StudentProfileSaveRequest.class));

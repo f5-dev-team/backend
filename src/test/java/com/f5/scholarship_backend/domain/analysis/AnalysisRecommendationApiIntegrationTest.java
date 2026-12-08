@@ -30,6 +30,8 @@ import com.f5.scholarship_backend.domain.user.repository.UserRepository;
 import com.f5.scholarship_backend.global.security.JwtTokenProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -253,8 +255,9 @@ class AnalysisRecommendationApiIntegrationTest {
 						Long.toString(laterId), Long.toString(earlierId), Long.toString(noDeadline))));
 	}
 
-	@Test
-	void topRanksRequiredConditionRatiosFromTheAnalyzedVersion() throws Exception {
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	void topRanksRequiredConditionRatiosFromTheAnalyzedVersion(boolean withPriority) throws Exception {
 		User owner = createUser("top-ratio-owner");
 		long analysisId = createCompletedAnalysis(owner);
 		Instant end = LocalDate.now(KOREA).plusDays(2).atStartOfDay(KOREA).toInstant();
@@ -265,6 +268,11 @@ class AnalysisRecommendationApiIntegrationTest {
 		var lowerConditions = requiredConditions(lower, 1, 2);
 		var higherConditions = requiredConditions(higher, 1, 4);
 		var tieConditions = requiredConditions(tie, 1, 4);
+		if (withPriority) {
+			jdbc.update("update scholarship_conditions set priority = 1 where scholarship_id = ?", lower);
+			jdbc.update("update scholarship_conditions set priority = 3 where scholarship_id = ?", higher);
+			jdbc.update("update scholarship_conditions set priority = 4 where scholarship_id = ?", tie);
+		}
 		versions.saveAndFlush(newVersion(higher, 2, "newer", null, end.plusSeconds(86400), null));
 		requiredConditions(higher, 2, 1);
 		complete(analysisId, unknown, EligibilityStatus.NEEDS_REVIEW, List.of(wholeNoticeReview()));

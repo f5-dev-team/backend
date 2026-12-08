@@ -152,6 +152,48 @@ class DocumentAnalysisIntegrationTest {
 		assertThat(saved.getApplicationPeriodText()).isEqualTo(periodText);
 	}
 
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {"omit|", "null|", "3|3"})
+	void storesOptionalPriorityWithTheAnalyzedVersion(String priorityValue, Integer expectedPriority) {
+		long scholarship = createScholarship("requirement-priority", "[]");
+		String priorityField = "omit".equals(priorityValue) ? "" : ",\"priority\":" + priorityValue;
+		var response = json.readValue("""
+				{"analysisId":"doc-501","scholarshipId":"%d","scholarshipVersion":1,
+				"processingStatus":"COMPLETED","requirementsComplete":true,
+				"applicationStartAt":"2026-12-01","applicationEndAt":"2026-12-10",
+				"applicationPeriodText":"12월 모집","requirements":[
+				{"field":"other","operator":"TEXT","expectedValue":null,"required":true,
+				"description":"추천서 필요"%s}]}
+				""".formatted(scholarship, priorityField), DocumentAnalysisResult.class);
+		when(client.submit(any())).thenReturn(new Accepted("doc-501", "QUEUED"));
+		when(client.read("doc-501")).thenReturn(response);
+
+		worker.runOnce();
+		pollDue(scholarship);
+		worker.runOnce();
+
+		assertThat(status(scholarship)).isEqualTo("READY");
+		assertThat(savedPriority(scholarship, 1)).isEqualTo(expectedPriority);
+		var saved = versions.findById(new ScholarshipVersion.Key(scholarship, 1)).orElseThrow();
+		assertThat(saved.getApplicationStartAt()).isEqualTo(Instant.parse("2026-11-30T15:00:00Z"));
+		assertThat(saved.getApplicationEndAt()).isEqualTo(Instant.parse("2026-12-10T14:59:59Z"));
+		assertThat(saved.getApplicationPeriodText()).isEqualTo("12월 모집");
+
+		var editor = users.save(User.create("priority-admin@example.test", "hash", UserRole.ADMIN,
+				"관리자", Instant.now(), false));
+		var patch = AdminScholarshipUpdateRequest.parse(json.readTree("{\"version\":1,\"title\":\"관리자 수정본\"}"));
+		adminScholarships.update(Long.toString(scholarship), patch, editor.getId());
+
+		assertThat(savedPriority(scholarship, 1)).isEqualTo(expectedPriority);
+		assertThat(savedPriority(scholarship, 2)).isEqualTo(expectedPriority);
+	}
+
+	private Integer savedPriority(long scholarship, int version) {
+		return jdbc.queryForObject("""
+				select priority from scholarship_conditions where scholarship_id = ? and version = ?
+				""", Integer.class, scholarship, version);
+	}
+
 	@Test
 	void rejectsInvalidResultIdentityAndPreservesAnUntouchedConditionTable() {
 		long scholarship = createScholarship("wrong-result", "[]");
