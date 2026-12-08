@@ -9,8 +9,12 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import com.f5.scholarship_backend.domain.analysis.dto.AiOpinion;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisCreateResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisEvidenceResponse;
@@ -20,6 +24,7 @@ import com.f5.scholarship_backend.domain.analysis.dto.AnalysisRecommendationsRes
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisRecommendationsResponse.Recommendation;
 import com.f5.scholarship_backend.domain.analysis.dto.ConditionResult;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse;
+import com.f5.scholarship_backend.domain.analysis.dto.AnalysisTopRecommendationsResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse.Exclusion;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse.Failure;
 import com.f5.scholarship_backend.domain.analysis.entity.AnalysisItem;
@@ -35,6 +40,8 @@ import com.f5.scholarship_backend.domain.analysis.repository.AnalysisJobReposito
 import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepository;
 import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
+import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
+import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository.AnalysisCandidate;
 import com.f5.scholarship_backend.domain.scholarship.enums.UserScholarshipState;
 import com.f5.scholarship_backend.domain.student.dto.StudentProfileResponse;
@@ -60,18 +67,20 @@ public class AnalysisService {
 	private final AnalysisEvidenceRepository evidence;
 	private final VersionDocumentRepository versionDocuments;
 	private final ScholarshipRepository scholarships;
+	private final ScholarshipConditionRepository conditions;
 	private final JsonMapper json;
 	private final Clock clock;
 
 	public AnalysisService(StudentProfileService profiles, AnalysisJobRepository jobs,
 			AnalysisItemRepository items, AnalysisEvidenceRepository evidence, VersionDocumentRepository versionDocuments,
-			ScholarshipRepository scholarships, JsonMapper json, Clock clock) {
+			ScholarshipRepository scholarships, ScholarshipConditionRepository conditions, JsonMapper json, Clock clock) {
 		this.profiles = profiles;
 		this.jobs = jobs;
 		this.items = items;
 		this.evidence = evidence;
 		this.versionDocuments = versionDocuments;
 		this.scholarships = scholarships;
+		this.conditions = conditions;
 		this.json = json;
 		this.clock = clock;
 	}
@@ -153,6 +162,48 @@ public class AnalysisService {
 		return new AnalysisRecommendationsResponse(job.getId().toString(), job.getProfileVersion(),
 				recommendations, page, size, total, totalPages);
 	}
+
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public AnalysisTopRecommendationsResponse findTopRecommendations(String userId, String analysisId) {
+		var job = findCompletedOwnedJob(userId, analysisId);
+		var rows = items.findTopRecommendationCandidates(job.getId(), job.getUserId(), null,
+				UserScholarshipState.HIDDEN, List.of(EligibilityStatus.ELIGIBLE, EligibilityStatus.NEEDS_REVIEW));
+		var requiredByScholarship = conditions.findForAnalysis(job.getId()).stream()
+				.filter(ScholarshipCondition::isRequired)
+				.collect(Collectors.groupingBy(ScholarshipCondition::getScholarshipId,
+						Collectors.mapping(ScholarshipCondition::getConditionId, Collectors.toSet())));
+		var ranked = rows.stream()
+				.map(row -> score(row, requiredByScholarship.getOrDefault(row.getScholarshipId(), Set.of())))
+				.sorted(Comparator.comparingInt((ScoredRecommendation value) ->
+							value.row().getEligibilityStatus() == EligibilityStatus.ELIGIBLE ? 0 : 1)
+						.thenComparing(AnalysisService::compareScores)
+						.thenComparing(value -> value.row().getApplicationEndAt(),
+								Comparator.nullsLast(Comparator.naturalOrder()))
+						.thenComparing(value -> value.row().getScholarshipId(), Comparator.reverseOrder()))
+				.limit(3)
+				.map(value -> toRecommendation(value.row()))
+				.toList();
+		return new AnalysisTopRecommendationsResponse(job.getId().toString(), job.getProfileVersion(), ranked);
+	}
+
+	private ScoredRecommendation score(RecommendationRow row, Set<String> requiredIds) {
+		Set<String> notMet = new HashSet<>();
+		Stream.concat(json.readValue(row.getUnmetConditions(), CONDITIONS_TYPE).stream(),
+						json.readValue(row.getUnresolvedConditions(), CONDITIONS_TYPE).stream())
+				.map(ConditionResult::conditionId)
+				.filter(id -> id != null && requiredIds.contains(id))
+				.forEach(notMet::add);
+		return new ScoredRecommendation(row, requiredIds.size() - notMet.size(), requiredIds.size());
+	}
+
+	private static int compareScores(ScoredRecommendation left, ScoredRecommendation right) {
+		if (left.total() == 0 || right.total() == 0) {
+			return Boolean.compare(left.total() == 0, right.total() == 0);
+		}
+		return Long.compare((long) right.met() * left.total(), (long) left.met() * right.total());
+	}
+
+	private record ScoredRecommendation(RecommendationRow row, int met, int total) { }
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public AnalysisEvidenceResponse findEvidence(String userId, String analysisId, String scholarshipId) {

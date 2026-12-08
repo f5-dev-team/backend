@@ -118,6 +118,11 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 	List<RecommendationRow> findRecommendationsDeadline(long analysisId, long userId,
 			EligibilityStatus eligibilityStatus, UserScholarshipState hiddenState, Pageable page);
 
+	@Query(RECOMMENDATION_PROJECTION + "and i.eligibilityStatus in :eligibleStatuses")
+	List<RecommendationRow> findTopRecommendationCandidates(long analysisId, long userId,
+			EligibilityStatus eligibilityStatus, UserScholarshipState hiddenState,
+			List<EligibilityStatus> eligibleStatuses);
+
 	@Query("""
 			select i.scholarshipVersion as scholarshipVersion, i.evidenceStatus as evidenceStatus,
 			       i.evidenceMessage as evidenceMessage, v.sourceUrl as sourceUrl,

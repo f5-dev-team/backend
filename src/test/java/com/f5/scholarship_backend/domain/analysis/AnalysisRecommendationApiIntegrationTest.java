@@ -3,7 +3,9 @@ package com.f5.scholarship_backend.domain.analysis;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
+import com.f5.scholarship_backend.domain.analysis.dto.ConditionResult;
 import com.f5.scholarship_backend.domain.analysis.entity.AnalysisItem;
 import com.f5.scholarship_backend.domain.analysis.entity.AnalysisJob;
 import com.f5.scholarship_backend.domain.analysis.enums.AnalysisExclusionReason;
@@ -12,11 +14,14 @@ import com.f5.scholarship_backend.domain.analysis.enums.EvidenceStatus;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisJobRepository;
 import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
+import com.f5.scholarship_backend.domain.matching.enums.ConditionReason;
 import com.f5.scholarship_backend.domain.scholarship.entity.Scholarship;
+import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipVersion;
 import com.f5.scholarship_backend.domain.scholarship.entity.UserScholarshipStateEntity;
 import com.f5.scholarship_backend.domain.scholarship.enums.UserScholarshipState;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
+import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipVersionRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.UserScholarshipStateRepository;
 import com.f5.scholarship_backend.domain.user.entity.User;
@@ -32,6 +37,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.endsWith;
@@ -55,9 +61,11 @@ class AnalysisRecommendationApiIntegrationTest {
 	@Autowired private UserRepository users;
 	@Autowired private ScholarshipRepository scholarships;
 	@Autowired private ScholarshipVersionRepository versions;
+	@Autowired private ScholarshipConditionRepository conditions;
 	@Autowired private AnalysisJobRepository jobs;
 	@Autowired private AnalysisItemRepository analysisItems;
 	@Autowired private UserScholarshipStateRepository states;
+	@Autowired private JsonMapper json;
 
 	@AfterEach
 	void cleanFixtures() {
@@ -197,6 +205,177 @@ class AnalysisRecommendationApiIntegrationTest {
 				.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 	}
 
+	@Test
+	void topRanksByStatusDeadlineAndIdAndUsesLatestVersionFields() throws Exception {
+		User owner = createUser("top-owner");
+		long analysisId = createCompletedAnalysis(owner);
+		LocalDate today = LocalDate.now(KOREA);
+		Instant end = today.plusDays(2).atTime(0, 30).atZone(KOREA).toInstant();
+		long noDeadline = createScholarship("top-no-deadline", "no deadline", null, null, null);
+		long earlierId = createScholarship("top-early-id", "early id", null, end, "old");
+		long laterId = createScholarship("top-later-id", "old title", null, end.plusSeconds(86400), "old");
+		versions.saveAndFlush(newVersion(laterId, 2, "latest title", today.minusDays(1), end, "latest period"));
+		long review = createScholarship("top-review", "review", null, end.minusSeconds(86400), null);
+		for (long id : List.of(noDeadline, earlierId, laterId)) {
+			complete(analysisId, id, EligibilityStatus.ELIGIBLE);
+		}
+		complete(analysisId, review, EligibilityStatus.NEEDS_REVIEW);
+		states.saveAndFlush(new UserScholarshipStateEntity(owner.getId(), laterId, UserScholarshipState.BOOKMARKED, NOW));
+
+		mvc.perform(get(topUrl(analysisId)).header("Authorization", bearer(owner)))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(jsonPath("$.meta.requestId").isNotEmpty())
+				.andExpect(jsonPath("$.data.analysisId").value(Long.toString(analysisId)))
+				.andExpect(jsonPath("$.data.profileVersion").value(1))
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(
+						Long.toString(laterId), Long.toString(earlierId), Long.toString(noDeadline))))
+				.andExpect(jsonPath("$.data.items[0].scholarshipVersion").value(2))
+				.andExpect(jsonPath("$.data.items[0].title").value("latest title"))
+				.andExpect(jsonPath("$.data.items[0].publishedDate").value(today.minusDays(1).toString()))
+				.andExpect(jsonPath("$.data.items[0].applicationStartAt", endsWith("Z")))
+				.andExpect(jsonPath("$.data.items[0].applicationEndAt", endsWith("Z")))
+				.andExpect(jsonPath("$.data.items[0].applicationPeriodText").value("latest period"))
+				.andExpect(jsonPath("$.data.items[0].dDay").value(2))
+				.andExpect(jsonPath("$.data.items[0].bookmarked").value(true))
+				.andExpect(jsonPath("$.data.items[1].bookmarked").value(false))
+				.andExpect(jsonPath("$.data.items[*].hidden", contains(false, false, false)))
+				.andExpect(jsonPath("$.data.items[2].dDay").value(nullValue()))
+				.andExpect(jsonPath("$.data.page").doesNotExist());
+
+		mvc.perform(get(recommendationsUrl(analysisId)).header("Authorization", bearer(owner))
+						.param("page", "0").param("size", "1").param("eligibilityStatus", "NEEDS_REVIEW"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.totalElements").value(1))
+				.andExpect(jsonPath("$.data.items[0].scholarshipId").value(Long.toString(review)));
+		mvc.perform(get(topUrl(analysisId)).header("Authorization", bearer(owner)))
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(
+						Long.toString(laterId), Long.toString(earlierId), Long.toString(noDeadline))));
+	}
+
+	@Test
+	void topRanksRequiredConditionRatiosFromTheAnalyzedVersion() throws Exception {
+		User owner = createUser("top-ratio-owner");
+		long analysisId = createCompletedAnalysis(owner);
+		Instant end = LocalDate.now(KOREA).plusDays(2).atStartOfDay(KOREA).toInstant();
+		long unknown = createScholarship("top-ratio-unknown", "unknown", null, end.minusSeconds(60), null);
+		long lower = createScholarship("top-ratio-lower", "lower", null, end, null);
+		long higher = createScholarship("top-ratio-higher", "higher", null, end.plusSeconds(86400), null);
+		long tie = createScholarship("top-ratio-tie", "tie", null, end.plusSeconds(86400), null);
+		var lowerConditions = requiredConditions(lower, 1, 2);
+		var higherConditions = requiredConditions(higher, 1, 4);
+		var tieConditions = requiredConditions(tie, 1, 4);
+		versions.saveAndFlush(newVersion(higher, 2, "newer", null, end.plusSeconds(86400), null));
+		requiredConditions(higher, 2, 1);
+		complete(analysisId, unknown, EligibilityStatus.NEEDS_REVIEW, List.of(wholeNoticeReview()));
+		complete(analysisId, lower, EligibilityStatus.NEEDS_REVIEW,
+				List.of(review(lowerConditions.get(0).getConditionId())));
+		complete(analysisId, higher, EligibilityStatus.NEEDS_REVIEW,
+				List.of(review(higherConditions.get(0).getConditionId()), wholeNoticeReview()));
+		complete(analysisId, tie, EligibilityStatus.NEEDS_REVIEW,
+				List.of(review(tieConditions.get(0).getConditionId())));
+
+		mvc.perform(get(topUrl(analysisId)).header("Authorization", bearer(owner)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(
+						Long.toString(tie), Long.toString(higher), Long.toString(lower))))
+				.andExpect(jsonPath("$.data.items[1].scholarshipVersion").value(2));
+	}
+
+	@Test
+	void topCountsOnlyDistinctRequiredIdsAndPlacesUnknownScoreBelowZero() throws Exception {
+		User owner = createUser("top-unknown-owner");
+		long analysisId = createCompletedAnalysis(owner);
+		Instant end = LocalDate.now(KOREA).plusDays(1).atStartOfDay(KOREA).toInstant();
+		long unknown = createScholarship("top-score-unknown", "unknown", null, end, null);
+		long zero = createScholarship("top-score-zero", "zero", null, end.plusSeconds(60), null);
+		long half = createScholarship("top-score-half", "half", null, end.plusSeconds(120), null);
+		var zeroCondition = requiredConditions(zero, 1, 1).get(0);
+		var halfConditions = requiredConditions(half, 1, 2);
+		var optional = new ScholarshipCondition(half, 1, "grade", "GTE", "1",
+				"optional", false, null, null, null, null, null);
+		conditions.saveAll(List.of(optional));
+		complete(analysisId, unknown, EligibilityStatus.NEEDS_REVIEW, List.of(wholeNoticeReview()));
+		complete(analysisId, zero, EligibilityStatus.NEEDS_REVIEW,
+				List.of(review(zeroCondition.getConditionId())));
+		complete(analysisId, half, EligibilityStatus.NEEDS_REVIEW,
+				List.of(review(halfConditions.get(0).getConditionId())),
+				List.of(review(halfConditions.get(0).getConditionId()),
+						review(optional.getConditionId()), wholeNoticeReview()));
+
+		mvc.perform(get(topUrl(analysisId)).header("Authorization", bearer(owner)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(
+						Long.toString(half), Long.toString(zero), Long.toString(unknown))));
+	}
+
+	@Test
+	void topExcludesOwnerHiddenAnalysisExclusionsAndIneligibleButNotOtherUsersHidden() throws Exception {
+		User owner = createUser("top-exclusion-owner");
+		User other = createUser("top-exclusion-other");
+		long analysisId = createCompletedAnalysis(owner);
+		long hidden = createScholarship("top-hidden", "hidden", null, null, null);
+		long expired = createScholarship("top-expired", "expired", null, null, null);
+		long ineligible = createScholarship("top-ineligible", "ineligible", null, null, null);
+		long otherHidden = createScholarship("top-other-hidden", "other hidden", null, null, null);
+		long eligible = createScholarship("top-eligible", "eligible", null, null, null);
+		long review = createScholarship("top-exclusion-review", "review", null, null, null);
+		long replacement = createScholarship("top-replacement", "replacement", null, null, null);
+		for (long id : List.of(hidden, otherHidden, eligible, replacement)) {
+			complete(analysisId, id, EligibilityStatus.ELIGIBLE);
+		}
+		complete(analysisId, ineligible, EligibilityStatus.INELIGIBLE);
+		complete(analysisId, review, EligibilityStatus.NEEDS_REVIEW);
+		analysisItems.saveAndFlush(new AnalysisItem(analysisId, expired, 1, "READY",
+				AnalysisExclusionReason.DEADLINE_PASSED));
+		states.saveAndFlush(new UserScholarshipStateEntity(owner.getId(), hidden, UserScholarshipState.HIDDEN, NOW));
+		states.saveAndFlush(new UserScholarshipStateEntity(other.getId(), otherHidden, UserScholarshipState.HIDDEN, NOW));
+
+		mvc.perform(get(topUrl(analysisId)).header("Authorization", bearer(owner)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(
+						Long.toString(replacement), Long.toString(eligible), Long.toString(otherHidden))));
+	}
+
+	@Test
+	void topReturnsZeroOneOrTwoCandidatesAndChecksOwnershipAndAnalysisState() throws Exception {
+		User owner = createUser("top-boundary-owner");
+		User other = createUser("top-boundary-other");
+		long analysisId = createCompletedAnalysis(owner);
+		String url = topUrl(analysisId);
+		String authorization = bearer(owner);
+		mvc.perform(get(url).header("Authorization", authorization))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+		long first = createScholarship("top-boundary-one", "one", null, null, null);
+		complete(analysisId, first, EligibilityStatus.NEEDS_REVIEW);
+		mvc.perform(get(url).header("Authorization", authorization))
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(Long.toString(first))));
+		long second = createScholarship("top-boundary-two", "two", null, null, null);
+		complete(analysisId, second, EligibilityStatus.NEEDS_REVIEW);
+		mvc.perform(get(url).header("Authorization", authorization))
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(Long.toString(second), Long.toString(first))));
+		mvc.perform(get(url).header("Authorization", bearer(other)))
+				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
+		mvc.perform(get(url))
+				.andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("TOKEN_INVALID"));
+		AnalysisJob queued = jobs.saveAndFlush(new AnalysisJob(owner.getId(), 1, "{}", NOW));
+		mvc.perform(get(topUrl(queued.getId())).header("Authorization", authorization))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_NOT_COMPLETED"));
+		jdbc.update("update analyses set status = 'FAILED' where analysis_id = ?", queued.getId());
+		mvc.perform(get(topUrl(queued.getId())).header("Authorization", authorization))
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ANALYSIS_FAILED"));
+	}
+
+	@Test
+	void topEndpointIsDocumentedInOpenApi() throws Exception {
+		mvc.perform(get("/v3/api-docs"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.paths['/api/v1/analyses/{analysisId}/recommendations/top'].get.operationId")
+						.value("getTopRecommendations"))
+				.andExpect(jsonPath("$.paths['/api/v1/analyses/{analysisId}/recommendations/top'].get.security[0].bearerAuth")
+						.isArray());
+	}
+
 	private User createUser(String suffix) {
 		return users.saveAndFlush(User.create(suffix + "@gachon.ac.kr", "hash", UserRole.USER, suffix, NOW, false));
 	}
@@ -223,19 +402,52 @@ class AnalysisRecommendationApiIntegrationTest {
 	}
 
 	private void complete(long analysisId, long scholarshipId, EligibilityStatus status) {
+		complete(analysisId, scholarshipId, status, List.of());
+	}
+
+	private void complete(long analysisId, long scholarshipId, EligibilityStatus status, List<ConditionResult> unresolved) {
+		complete(analysisId, scholarshipId, status, List.of(), unresolved);
+	}
+
+	private void complete(long analysisId, long scholarshipId, EligibilityStatus status,
+			List<ConditionResult> unmet, List<ConditionResult> unresolved) {
 		var item = new AnalysisItem(analysisId, scholarshipId, 1, "READY", null);
 		item.complete(status, status == EligibilityStatus.ELIGIBLE ? ApplicationPeriodStatus.OPEN
 				: ApplicationPeriodStatus.UNKNOWN, status == EligibilityStatus.ELIGIBLE ? null : "period review",
-				"[\"reason\"]", "[]", "[]", EvidenceStatus.UNAVAILABLE, NOW);
+				"[\"reason\"]", json.writeValueAsString(unmet), json.writeValueAsString(unresolved),
+				EvidenceStatus.UNAVAILABLE, NOW);
 		analysisItems.saveAndFlush(item);
+	}
+
+	private List<ScholarshipCondition> requiredConditions(long scholarshipId, int version, int count) {
+		var result = new ArrayList<ScholarshipCondition>();
+		for (int index = 0; index < count; index++) {
+			result.add(new ScholarshipCondition(scholarshipId, version, "grade", "GTE", "1",
+					"grade", true, null, null, null, null, null));
+		}
+		conditions.saveAll(result);
+		return result;
+	}
+
+	private static ConditionResult review(String conditionId) {
+		return new ConditionResult(conditionId, "grade", true, null, "grade", null, null,
+				ConditionReason.PROFILE_VALUE_MISSING, "review");
+	}
+
+	private static ConditionResult wholeNoticeReview() {
+		return new ConditionResult(null, "other", true, null, "review", null, null,
+				ConditionReason.REQUIREMENTS_INCOMPLETE, "review");
 	}
 
 	private static String recommendationsUrl(long analysisId) {
 		return "/api/v1/analyses/" + analysisId + "/recommendations";
 	}
 
+	private static String topUrl(long analysisId) {
+		return recommendationsUrl(analysisId) + "/top";
+	}
+
 	private String bearer(User user) {
 		return "Bearer " + tokens.createAccessToken(user.getId().toString(), user.getRole());
 	}
 }
-
