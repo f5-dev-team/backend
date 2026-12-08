@@ -107,6 +107,7 @@ public interface AnalysisControllerDocs {
 
 	@Operation(operationId = "getRecommendationEvidence", summary = "장학금 판정 근거 조회",
 			description = "완료된 본인 분석의 장학금별 원문 근거를 조회합니다. "
+					+ "근거별 필수 여부와 저장된 필수·우대조건의 미충족·미확인 판정 결과를 구분합니다. "
 					+ "저장된 근거가 없으면 UNAVAILABLE과 분석 당시 원문 정보를 반환합니다.")
 	@SecurityRequirement(name = "bearerAuth")
 	@ApiResponses({
