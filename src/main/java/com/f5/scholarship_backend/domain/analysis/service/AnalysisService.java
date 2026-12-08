@@ -173,7 +173,7 @@ public class AnalysisService {
 			}
 		}
 		return new AnalysisEvidenceResponse(job.getId().toString(), Long.toString(id), version, status,
-				target.getSourceUrl(), documents, results, aiOpinions, message);
+				target.getSourceUrl(), documents, results, aiOpinions, json.readValue(target.getReasons(), REASONS_TYPE), message);
 	}
 
 	private AnalysisJob findCompletedOwnedJob(String userId, String analysisId) {

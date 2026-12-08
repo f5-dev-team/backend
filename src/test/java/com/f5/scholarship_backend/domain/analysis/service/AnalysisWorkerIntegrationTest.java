@@ -99,6 +99,56 @@ class AnalysisWorkerIntegrationTest {
 		}
 	}
 
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
+			[글로벌] [글로벌] 합성 공고, CS, true, ELIGIBLE, ,
+			[메디컬] 합성 공고, CS, true, INELIGIBLE, CONDITION_NOT_MET,
+			[글로벌] 합성 공고, NURSING, true, INELIGIBLE, CONDITION_NOT_MET,
+			[메디컬] 합성 공고, NURSING, true, ELIGIBLE, ,
+			[공통] 합성 공고, CS, true, ELIGIBLE, ,
+			합성 [글로벌] 공고 [글로벌], CS, true, ELIGIBLE, , 학생 소속 글로벌캠퍼스가 공고의 캠퍼스 조건을 충족합니다.
+			합성 공고 [메디컬], CS, true, INELIGIBLE, CONDITION_NOT_MET,
+			합성 공고, CS, true, ELIGIBLE, ,
+			[메디컬] 합성 공고, , true, NEEDS_REVIEW, PROFILE_VALUE_MISSING,
+			[공통] 합성 공고 [메디컬], CS, true, NEEDS_REVIEW, UNSUPPORTED_RULE, 공고 제목의 캠퍼스 태그 [공통] [메디컬]가 서로 다릅니다. 학생 소속은 글로벌캠퍼스입니다. 지원 대상 확인이 필요합니다.
+			[글로벌] 합성 공고 [메디컬], , true, NEEDS_REVIEW, UNSUPPORTED_RULE, 공고 제목의 캠퍼스 태그 [글로벌] [메디컬]가 서로 다릅니다. 학생의 소속 캠퍼스를 확인할 수 없습니다. 지원 대상 확인이 필요합니다.
+			[글로벌] 합성 공고, CS, false, NEEDS_REVIEW, ,
+			""")
+	void evaluatesPinnedTitleCampusAndReturnsThePersistedReason(String title, String department, boolean hasCondition,
+			String expectedStatus, String expectedReason, String expectedMessage) {
+		String departmentValue = department == null ? "null" : "\"" + department + "\"";
+		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"CS\"", departmentValue),
+				StudentProfileSaveRequest.class));
+		long scholarship = addScholarship("campus", "READY");
+		jdbc.update("update scholarship_versions set title = ? where scholarship_id = ? and version = 1", title, scholarship);
+		if (hasCondition) {
+			addCondition(scholarship, 1, "grade", "GTE", "2", "", true);
+		}
+
+		String analysisId = analyses.create(userId, profile.profile().version()).analysisId();
+		addVersion(scholarship, 2);
+		assertThat(worker.runNext()).isTrue();
+
+		var recommendation = analyses.findRecommendations(userId, analysisId, 0, 20, null).items().get(0);
+		assertThat(recommendation.scholarshipVersion()).isEqualTo(1);
+		assertThat(recommendation.eligibilityStatus().name()).isEqualTo(expectedStatus);
+		var findings = java.util.stream.Stream.concat(recommendation.unmetConditions().stream(),
+				recommendation.unresolvedConditions().stream()).filter(item -> "campus".equals(item.field())).toList();
+		if (expectedReason != null) {
+			assertThat(findings).singleElement().satisfies(item -> {
+				assertThat(item.reasonCode().name()).isEqualTo(expectedReason);
+				assertThat(recommendation.reasons()).contains(item.message());
+			});
+		} else {
+			assertThat(findings).isEmpty();
+		}
+		if (expectedMessage != null) {
+			assertThat(recommendation.reasons()).contains(expectedMessage);
+		}
+		assertThat(analyses.findEvidence(userId, analysisId, Long.toString(scholarship)).reasons())
+				.isEqualTo(recommendation.reasons());
+	}
+
 	@Test
 	void completesFromPinnedVersionsAndPersistsAllOutcomeTypes() {
 		long eligible = addScholarship("eligible", "READY");
