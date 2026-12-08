@@ -40,7 +40,7 @@ class DocumentAnalysisRequirements {
 			conditions.add(new ScholarshipCondition(id, version, requirement.field(), requirement.operator(),
 					expected == null || expected.isNull() ? null : json.writeValueAsString(expected),
 					requirement.description(), requirement.required(), requirement.sourceQuote(), requirement.gpaScale(),
-					documentId == null ? null : Long.valueOf(documentId), page, section));
+					documentId == null ? null : Long.valueOf(documentId), page, section, requirement.priority()));
 		}
 		return conditions;
 	}
