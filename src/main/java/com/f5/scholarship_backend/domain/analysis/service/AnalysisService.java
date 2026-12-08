@@ -216,12 +216,18 @@ public class AnalysisService {
 				.map(document -> new Document(document.getDocumentId().toString(), document.getFileName(),
 						document.getFileType()))
 				.toList();
-		var requiredByCondition = conditions.findByScholarshipIdAndVersionOrderByConditionId(id, version).stream()
+		var analyzedConditions = conditions.findByScholarshipIdAndVersionOrderByConditionId(id, version);
+		var requiredByCondition = analyzedConditions.stream()
 				.collect(Collectors.toMap(ScholarshipCondition::getConditionId, ScholarshipCondition::isRequired));
+		var priorityByCondition = analyzedConditions.stream()
+				.filter(condition -> "TEXT".equals(condition.getOperator()) && condition.getPriority() != null)
+				.collect(Collectors.toMap(ScholarshipCondition::getConditionId, ScholarshipCondition::getPriority));
 		var unmet = readConditions(target.getUnmetConditions());
 		var unresolved = readConditions(target.getUnresolvedConditions());
 		var findings = Stream.concat(unmet.stream(), unresolved.stream())
-				.sorted(Comparator.comparing(ConditionResult::conditionId, Comparator.nullsLast(Comparator.naturalOrder())))
+				.sorted(Comparator.comparing((ConditionResult condition) -> priorityByCondition.get(condition.conditionId()),
+								Comparator.nullsLast(Comparator.naturalOrder()))
+						.thenComparing(ConditionResult::conditionId, Comparator.nullsLast(Comparator.naturalOrder())))
 				.toList();
 
 		EvidenceStatus status = target.getEvidenceStatus();
