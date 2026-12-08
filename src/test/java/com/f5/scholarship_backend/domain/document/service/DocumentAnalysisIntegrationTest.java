@@ -77,11 +77,15 @@ class DocumentAnalysisIntegrationTest {
 				[{"name":"원본.pdf","url":"https://example.test/file"}]
 				""");
 		long document = addDocument(scholarship);
+		jdbc.update("update scholarship_versions set published_date = ? where scholarship_id = ? and version = 1",
+				java.time.LocalDate.of(2023, 12, 8), scholarship);
 		when(client.submit(any())).thenAnswer(call -> {
 			DocumentAnalysisRequest request = call.getArgument(0);
 			assertThat(request.scholarshipId()).isEqualTo(Long.toString(scholarship));
 			assertThat(request.scholarshipVersion()).isEqualTo(1);
 			assertThat(request.sourceText()).isEqualTo("공고 본문");
+			assertThat(request.publishedDate()).isEqualTo("2023-12-08");
+			assertThat(request.title()).isEqualTo("합성 공고");
 			assertThat(request.documents()).singleElement().satisfies(file -> {
 				assertThat(file.documentId()).isEqualTo(Long.toString(document));
 				assertThat(file.objectKey()).isEqualTo("scholarship-originals/notice.pdf");
@@ -146,6 +150,48 @@ class DocumentAnalysisIntegrationTest {
 		assertThat(saved.getApplicationStartAt()).isEqualTo(expectedStart == null ? null : Instant.parse(expectedStart));
 		assertThat(saved.getApplicationEndAt()).isEqualTo(expectedEnd == null ? null : Instant.parse(expectedEnd));
 		assertThat(saved.getApplicationPeriodText()).isEqualTo(periodText);
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {"omit|", "null|", "3|3"})
+	void storesOptionalPriorityWithTheAnalyzedVersion(String priorityValue, Integer expectedPriority) {
+		long scholarship = createScholarship("requirement-priority", "[]");
+		String priorityField = "omit".equals(priorityValue) ? "" : ",\"priority\":" + priorityValue;
+		var response = json.readValue("""
+				{"analysisId":"doc-501","scholarshipId":"%d","scholarshipVersion":1,
+				"processingStatus":"COMPLETED","requirementsComplete":true,
+				"applicationStartAt":"2026-12-01","applicationEndAt":"2026-12-10",
+				"applicationPeriodText":"12월 모집","requirements":[
+				{"field":"other","operator":"TEXT","expectedValue":null,"required":true,
+				"description":"추천서 필요"%s}]}
+				""".formatted(scholarship, priorityField), DocumentAnalysisResult.class);
+		when(client.submit(any())).thenReturn(new Accepted("doc-501", "QUEUED"));
+		when(client.read("doc-501")).thenReturn(response);
+
+		worker.runOnce();
+		pollDue(scholarship);
+		worker.runOnce();
+
+		assertThat(status(scholarship)).isEqualTo("READY");
+		assertThat(savedPriority(scholarship, 1)).isEqualTo(expectedPriority);
+		var saved = versions.findById(new ScholarshipVersion.Key(scholarship, 1)).orElseThrow();
+		assertThat(saved.getApplicationStartAt()).isEqualTo(Instant.parse("2026-11-30T15:00:00Z"));
+		assertThat(saved.getApplicationEndAt()).isEqualTo(Instant.parse("2026-12-10T14:59:59Z"));
+		assertThat(saved.getApplicationPeriodText()).isEqualTo("12월 모집");
+
+		var editor = users.save(User.create("priority-admin@example.test", "hash", UserRole.ADMIN,
+				"관리자", Instant.now(), false));
+		var patch = AdminScholarshipUpdateRequest.parse(json.readTree("{\"version\":1,\"title\":\"관리자 수정본\"}"));
+		adminScholarships.update(Long.toString(scholarship), patch, editor.getId());
+
+		assertThat(savedPriority(scholarship, 1)).isEqualTo(expectedPriority);
+		assertThat(savedPriority(scholarship, 2)).isEqualTo(expectedPriority);
+	}
+
+	private Integer savedPriority(long scholarship, int version) {
+		return jdbc.queryForObject("""
+				select priority from scholarship_conditions where scholarship_id = ? and version = ?
+				""", Integer.class, scholarship, version);
 	}
 
 	@Test
@@ -262,7 +308,8 @@ class DocumentAnalysisIntegrationTest {
 			when(client.submit(any())).thenReturn(new Accepted("doc-501", "QUEUED"));
 			worker.runOnce();
 			verify(client).submit(new DocumentAnalysisRequest(Long.toString(id), 1, "공고 본문",
-					List.of(new DocumentAnalysisRequest.Document(Long.toString(document), "scholarship-originals/notice.pdf"))));
+					List.of(new DocumentAnalysisRequest.Document(Long.toString(document), "scholarship-originals/notice.pdf")),
+					null, post.title()));
 		} else {
 			assertThat(attachments.get(1).path("documentId").isNull()).isTrue();
 			worker.runOnce();

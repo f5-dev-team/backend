@@ -66,6 +66,7 @@ class FilePipelineIntegrationTest {
         when(downloader.download(any())).thenReturn(pdf("변경"));
         assertThat(collect(post)).isEqualTo("COLLECTED");
         assertThat(versions.count()).isEqualTo(2);
+        assertThat(versions.findAll()).allSatisfy(version -> assertThat(version.getPublishedDate()).isEqualTo(post.publishedDate()));
         assertThat(documents.count()).isEqualTo(2);
         assertThat(links.findAll()).extracting(l -> l.getVersion()).containsExactlyInAnyOrder(1, 2);
         assertThat(objects).hasSize(2);

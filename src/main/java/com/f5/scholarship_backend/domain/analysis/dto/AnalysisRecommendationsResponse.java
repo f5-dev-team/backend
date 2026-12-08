@@ -1,5 +1,6 @@
 package com.f5.scholarship_backend.domain.analysis.dto;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import com.f5.scholarship_backend.domain.analysis.enums.ApplicationPeriodStatus;
@@ -19,7 +20,13 @@ public record AnalysisRecommendationsResponse(
 			String scholarshipId,
 			int scholarshipVersion,
 			String title,
+			@Schema(nullable = true) LocalDate publishedDate,
+			@Schema(nullable = true) OffsetDateTime applicationStartAt,
 			@Schema(nullable = true) OffsetDateTime applicationEndAt,
+			@Schema(nullable = true) String applicationPeriodText,
+			@Schema(nullable = true) Long dDay,
+			boolean bookmarked,
+			boolean hidden,
 			EligibilityStatus eligibilityStatus,
 			ApplicationPeriodStatus applicationPeriodStatus,
 			@Schema(nullable = true) String applicationPeriodMessage,

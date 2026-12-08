@@ -6,6 +6,8 @@ import com.f5.scholarship_backend.domain.analysis.dto.AnalysisCreateResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisEvidenceResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisRecommendationsResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse;
+import com.f5.scholarship_backend.domain.analysis.dto.AnalysisTopRecommendationsResponse;
+import com.f5.scholarship_backend.domain.analysis.enums.RecommendationSort;
 import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
 import com.f5.scholarship_backend.global.response.ApiResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -52,12 +54,15 @@ public interface AnalysisControllerDocs {
 			@Parameter(hidden = true) Principal principal, @Parameter(hidden = true) HttpServletRequest servletRequest);
 
 	@Operation(operationId = "getRecommendations", summary = "장학금 추천 결과 조회",
-			description = "완료된 본인 분석의 공고별 판정 결과를 장학금 ID 내림차순으로 조회합니다. "
-					+ "판정 상태를 생략하면 적격·부적격·확인 필요를 모두 반환합니다.")
+			description = "완료된 본인 분석의 공고별 판정 결과를 조회합니다. 본인 HIDDEN 공고는 집계·페이징 전에 제외하고, "
+					+ "LATEST 또는 DEADLINE_ASC로 정렬합니다. 마감 캘린더는 size=100 이하와 totalPages 순회를 통해 재사용합니다.")
 	@SecurityRequirement(name = "bearerAuth")
 	@ApiResponses({
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "추천 결과 조회",
 					useReturnTypeSchema = true),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "VALIDATION_ERROR",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403", description = "FORBIDDEN",
 					content = @Content(mediaType = "application/problem+json",
 							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
@@ -76,10 +81,33 @@ public interface AnalysisControllerDocs {
 			@Parameter(description = "페이지당 결과 수", schema = @Schema(defaultValue = "20", minimum = "1", maximum = "100"))
 			int size,
 			@Parameter(description = "판정 상태 필터. 생략하면 전체 조회") EligibilityStatus eligibilityStatus,
+			@Parameter(description = "정렬 기준", schema = @Schema(defaultValue = "LATEST",
+					allowableValues = {"LATEST", "DEADLINE_ASC"})) RecommendationSort sort,
+			@Parameter(hidden = true) Principal principal, @Parameter(hidden = true) HttpServletRequest servletRequest);
+
+	@Operation(operationId = "getTopRecommendations", summary = "추천 Top 3 조회",
+			description = "완료된 전체 분석 결과에서 본인 숨김, 분석 제외 및 부적격 공고를 제외하고 "
+					+ "적격성, 분석 당시 필수조건 충족률, 마감일, 공고 ID 순으로 최대 3건을 반환합니다.")
+	@SecurityRequirement(name = "bearerAuth")
+	@ApiResponses({
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200",
+					description = "추천 Top 3 조회", useReturnTypeSchema = true),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404",
+					description = "RESOURCE_NOT_FOUND",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem"))),
+			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "409",
+					description = "ANALYSIS_NOT_COMPLETED: 분석 대기·진행 중 또는 ANALYSIS_FAILED: 분석 실패",
+					content = @Content(mediaType = "application/problem+json",
+							schema = @Schema(ref = "#/components/schemas/ApiProblem")))
+	})
+	ResponseEntity<ApiResponse<AnalysisTopRecommendationsResponse>> getTopRecommendations(
+			@Parameter(description = "본인의 분석 ID", example = "5001") String analysisId,
 			@Parameter(hidden = true) Principal principal, @Parameter(hidden = true) HttpServletRequest servletRequest);
 
 	@Operation(operationId = "getRecommendationEvidence", summary = "장학금 판정 근거 조회",
 			description = "완료된 본인 분석의 장학금별 원문 근거를 조회합니다. "
+					+ "근거별 필수 여부와 저장된 필수·우대조건의 미충족·미확인 판정 결과를 구분합니다. "
 					+ "저장된 근거가 없으면 UNAVAILABLE과 분석 당시 원문 정보를 반환합니다.")
 	@SecurityRequirement(name = "bearerAuth")
 	@ApiResponses({

@@ -35,11 +35,19 @@ public class ScholarshipCondition implements Persistable<ScholarshipCondition.Ke
 	@Column(name = "source_document_id") private Long sourceDocumentId;
 	@Column(name = "source_page") private Integer sourcePage;
 	@Column(name = "source_section", length = 255) private String sourceSection;
+	@Column(name = "priority") private Integer priority;
 	@Transient private boolean newCondition = true;
 
 	public ScholarshipCondition(long scholarshipId, int version, String fieldName, String operator,
 			String expectedValue, String description, boolean required, String sourceQuote, BigDecimal gpaScale,
 			Long sourceDocumentId, Integer sourcePage, String sourceSection) {
+		this(scholarshipId, version, fieldName, operator, expectedValue, description, required, sourceQuote, gpaScale,
+				sourceDocumentId, sourcePage, sourceSection, null);
+	}
+
+	public ScholarshipCondition(long scholarshipId, int version, String fieldName, String operator,
+			String expectedValue, String description, boolean required, String sourceQuote, BigDecimal gpaScale,
+			Long sourceDocumentId, Integer sourcePage, String sourceSection, Integer priority) {
 		this.scholarshipId = scholarshipId;
 		this.version = version;
 		this.conditionId = UUID.randomUUID().toString();
@@ -53,6 +61,7 @@ public class ScholarshipCondition implements Persistable<ScholarshipCondition.Ke
 		this.sourceDocumentId = sourceDocumentId;
 		this.sourcePage = sourcePage;
 		this.sourceSection = sourceSection;
+		this.priority = priority;
 	}
 
 	public ScholarshipCondition copyTo(int nextVersion) {
@@ -64,7 +73,7 @@ public class ScholarshipCondition implements Persistable<ScholarshipCondition.Ke
 		boolean sameEvidence = Objects.equals(quote, sourceQuote);
 		var revision = new ScholarshipCondition(scholarshipId, nextVersion, field, operator, expected, description,
 				required, quote, scale, sameEvidence ? sourceDocumentId : null, sameEvidence ? sourcePage : null,
-				sameEvidence ? sourceSection : null);
+				sameEvidence ? sourceSection : null, priority);
 		revision.conditionId = conditionId;
 		return revision;
 	}

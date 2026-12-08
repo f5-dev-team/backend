@@ -2,13 +2,19 @@ package com.f5.scholarship_backend.domain.analysis.service;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import com.f5.scholarship_backend.domain.analysis.dto.AiOpinion;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisCreateResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisEvidenceResponse;
@@ -18,6 +24,7 @@ import com.f5.scholarship_backend.domain.analysis.dto.AnalysisRecommendationsRes
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisRecommendationsResponse.Recommendation;
 import com.f5.scholarship_backend.domain.analysis.dto.ConditionResult;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse;
+import com.f5.scholarship_backend.domain.analysis.dto.AnalysisTopRecommendationsResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse.Exclusion;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse.Failure;
 import com.f5.scholarship_backend.domain.analysis.entity.AnalysisItem;
@@ -25,6 +32,7 @@ import com.f5.scholarship_backend.domain.analysis.entity.AnalysisJob;
 import com.f5.scholarship_backend.domain.analysis.enums.AnalysisExclusionReason;
 import com.f5.scholarship_backend.domain.analysis.enums.AnalysisStatus;
 import com.f5.scholarship_backend.domain.analysis.enums.EvidenceStatus;
+import com.f5.scholarship_backend.domain.analysis.enums.RecommendationSort;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisEvidenceRepository;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository.RecommendationRow;
@@ -32,7 +40,10 @@ import com.f5.scholarship_backend.domain.analysis.repository.AnalysisJobReposito
 import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepository;
 import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
+import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
+import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository.AnalysisCandidate;
+import com.f5.scholarship_backend.domain.scholarship.enums.UserScholarshipState;
 import com.f5.scholarship_backend.domain.student.dto.StudentProfileResponse;
 import com.f5.scholarship_backend.domain.student.service.StudentProfileService;
 import com.f5.scholarship_backend.global.exception.BusinessException;
@@ -47,6 +58,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class AnalysisService {
+	private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 	private static final TypeReference<List<String>> REASONS_TYPE = new TypeReference<>() { };
 	private static final TypeReference<List<ConditionResult>> CONDITIONS_TYPE = new TypeReference<>() { };
 	private final StudentProfileService profiles;
@@ -55,18 +67,20 @@ public class AnalysisService {
 	private final AnalysisEvidenceRepository evidence;
 	private final VersionDocumentRepository versionDocuments;
 	private final ScholarshipRepository scholarships;
+	private final ScholarshipConditionRepository conditions;
 	private final JsonMapper json;
 	private final Clock clock;
 
 	public AnalysisService(StudentProfileService profiles, AnalysisJobRepository jobs,
 			AnalysisItemRepository items, AnalysisEvidenceRepository evidence, VersionDocumentRepository versionDocuments,
-			ScholarshipRepository scholarships, JsonMapper json, Clock clock) {
+			ScholarshipRepository scholarships, ScholarshipConditionRepository conditions, JsonMapper json, Clock clock) {
 		this.profiles = profiles;
 		this.jobs = jobs;
 		this.items = items;
 		this.evidence = evidence;
 		this.versionDocuments = versionDocuments;
 		this.scholarships = scholarships;
+		this.conditions = conditions;
 		this.json = json;
 		this.clock = clock;
 	}
@@ -118,18 +132,78 @@ public class AnalysisService {
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public AnalysisRecommendationsResponse findRecommendations(String userId, String analysisId,
 			int page, int size, EligibilityStatus eligibilityStatus) {
+		return findRecommendations(userId, analysisId, page, size, eligibilityStatus, RecommendationSort.LATEST);
+	}
+
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public AnalysisRecommendationsResponse findRecommendations(String userId, String analysisId,
+			int page, int size, EligibilityStatus eligibilityStatus, RecommendationSort sort) {
 		if (page < 0 || size < 1 || size > 100) {
 			throw new BusinessException(ErrorCode.VALIDATION_ERROR);
 		}
 		var job = findCompletedOwnedJob(userId, analysisId);
-		long total = items.countRecommendations(job.getId(), eligibilityStatus);
+		long accountId = job.getUserId();
+		long total = items.countRecommendations(job.getId(), accountId, eligibilityStatus,
+				UserScholarshipState.HIDDEN);
 		long totalPages = total == 0 ? 0 : (total - 1) / size + 1;
-		List<Recommendation> recommendations = page >= totalPages ? List.of()
-				: items.findRecommendations(job.getId(), eligibilityStatus, PageRequest.of(page, size)).stream()
-						.map(this::toRecommendation).toList();
+		RecommendationSort requestedSort = sort == null ? RecommendationSort.LATEST : sort;
+		List<Recommendation> recommendations;
+		if (page >= totalPages) {
+			recommendations = List.of();
+		} else {
+			var pageable = PageRequest.of(page, size);
+			var rows = requestedSort == RecommendationSort.DEADLINE_ASC
+					? items.findRecommendationsDeadline(job.getId(), accountId, eligibilityStatus,
+							UserScholarshipState.HIDDEN, pageable)
+					: items.findRecommendationsLatest(job.getId(), accountId, eligibilityStatus,
+							UserScholarshipState.HIDDEN, pageable);
+			recommendations = rows.stream().map(this::toRecommendation).toList();
+		}
 		return new AnalysisRecommendationsResponse(job.getId().toString(), job.getProfileVersion(),
 				recommendations, page, size, total, totalPages);
 	}
+
+	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+	public AnalysisTopRecommendationsResponse findTopRecommendations(String userId, String analysisId) {
+		var job = findCompletedOwnedJob(userId, analysisId);
+		var rows = items.findTopRecommendationCandidates(job.getId(), job.getUserId(), null,
+				UserScholarshipState.HIDDEN, List.of(EligibilityStatus.ELIGIBLE, EligibilityStatus.NEEDS_REVIEW));
+		var requiredByScholarship = conditions.findForAnalysis(job.getId()).stream()
+				.filter(ScholarshipCondition::isRequired)
+				.collect(Collectors.groupingBy(ScholarshipCondition::getScholarshipId,
+						Collectors.mapping(ScholarshipCondition::getConditionId, Collectors.toSet())));
+		var ranked = rows.stream()
+				.map(row -> score(row, requiredByScholarship.getOrDefault(row.getScholarshipId(), Set.of())))
+				.sorted(Comparator.comparingInt((ScoredRecommendation value) ->
+							value.row().getEligibilityStatus() == EligibilityStatus.ELIGIBLE ? 0 : 1)
+						.thenComparing(AnalysisService::compareScores)
+						.thenComparing(value -> value.row().getApplicationEndAt(),
+								Comparator.nullsLast(Comparator.naturalOrder()))
+						.thenComparing(value -> value.row().getScholarshipId(), Comparator.reverseOrder()))
+				.limit(3)
+				.map(value -> toRecommendation(value.row()))
+				.toList();
+		return new AnalysisTopRecommendationsResponse(job.getId().toString(), job.getProfileVersion(), ranked);
+	}
+
+	private ScoredRecommendation score(RecommendationRow row, Set<String> requiredIds) {
+		Set<String> notMet = new HashSet<>();
+		Stream.concat(json.readValue(row.getUnmetConditions(), CONDITIONS_TYPE).stream(),
+						json.readValue(row.getUnresolvedConditions(), CONDITIONS_TYPE).stream())
+				.map(ConditionResult::conditionId)
+				.filter(id -> id != null && requiredIds.contains(id))
+				.forEach(notMet::add);
+		return new ScoredRecommendation(row, requiredIds.size() - notMet.size(), requiredIds.size());
+	}
+
+	private static int compareScores(ScoredRecommendation left, ScoredRecommendation right) {
+		if (left.total() == 0 || right.total() == 0) {
+			return Boolean.compare(left.total() == 0, right.total() == 0);
+		}
+		return Long.compare((long) right.met() * left.total(), (long) left.met() * right.total());
+	}
+
+	private record ScoredRecommendation(RecommendationRow row, int met, int total) { }
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public AnalysisEvidenceResponse findEvidence(String userId, String analysisId, String scholarshipId) {
@@ -142,11 +216,19 @@ public class AnalysisService {
 				.map(document -> new Document(document.getDocumentId().toString(), document.getFileName(),
 						document.getFileType()))
 				.toList();
+		var requiredByCondition = conditions.findByScholarshipIdAndVersionOrderByConditionId(id, version).stream()
+				.collect(Collectors.toMap(ScholarshipCondition::getConditionId, ScholarshipCondition::isRequired));
+		var unmet = readConditions(target.getUnmetConditions());
+		var unresolved = readConditions(target.getUnresolvedConditions());
+		var findings = Stream.concat(unmet.stream(), unresolved.stream())
+				.sorted(Comparator.comparing(ConditionResult::conditionId, Comparator.nullsLast(Comparator.naturalOrder())))
+				.toList();
 
 		EvidenceStatus status = target.getEvidenceStatus();
 		List<Evidence> results = status == EvidenceStatus.UNAVAILABLE ? List.of()
 				: evidence.findByAnalysisIdAndScholarshipIdAndScholarshipVersionOrderByIdAsc(job.getId(), id, version)
 						.stream().map(item -> new Evidence(item.getConditionId(),
+								requiredByCondition.get(item.getConditionId()),
 								item.getDocumentId() == null ? null : item.getDocumentId().toString(),
 								item.getQuote(), item.getExplanation(), item.getPageNumber(), item.getSectionLabel(),
 								item.getSourceUrl()))
@@ -165,15 +247,15 @@ public class AnalysisService {
 			};
 		}
 		var aiOpinions = new LinkedHashMap<String, AiOpinion>();
-		if (target.getUnresolvedConditions() != null) {
-			for (var condition : json.readValue(target.getUnresolvedConditions(), CONDITIONS_TYPE)) {
-				if (condition.conditionId() != null && condition.aiOpinion() != null) {
-					aiOpinions.put(condition.conditionId(), condition.aiOpinion());
-				}
+		for (var condition : unresolved) {
+			if (condition.conditionId() != null && condition.aiOpinion() != null) {
+				aiOpinions.put(condition.conditionId(), condition.aiOpinion());
 			}
 		}
 		return new AnalysisEvidenceResponse(job.getId().toString(), Long.toString(id), version, status,
-				target.getSourceUrl(), documents, results, aiOpinions, json.readValue(target.getReasons(), REASONS_TYPE), message);
+				target.getSourceUrl(), documents, results, aiOpinions, json.readValue(target.getReasons(), REASONS_TYPE),
+				message, findings.stream().filter(ConditionResult::required).toList(),
+				findings.stream().filter(condition -> !condition.required()).toList());
 	}
 
 	private AnalysisJob findCompletedOwnedJob(String userId, String analysisId) {
@@ -194,10 +276,26 @@ public class AnalysisService {
 
 	private Recommendation toRecommendation(RecommendationRow row) {
 		return new Recommendation(row.getScholarshipId().toString(), row.getScholarshipVersion(),
-				row.getTitle(), atUtc(row.getApplicationEndAt()), row.getEligibilityStatus(),
+				row.getTitle(), row.getPublishedDate(), atUtc(row.getApplicationStartAt()),
+				atUtc(row.getApplicationEndAt()), row.getApplicationPeriodText(), dDay(row.getApplicationEndAt()),
+				row.getUserState() == UserScholarshipState.BOOKMARKED, false, row.getEligibilityStatus(),
 				row.getApplicationPeriodStatus(), row.getApplicationPeriodMessage(),
-				json.readValue(row.getReasons(), REASONS_TYPE), json.readValue(row.getUnmetConditions(), CONDITIONS_TYPE),
-				json.readValue(row.getUnresolvedConditions(), CONDITIONS_TYPE));
+				json.readValue(row.getReasons(), REASONS_TYPE),
+				readConditions(row.getUnmetConditions()).stream().filter(ConditionResult::required).toList(),
+				readConditions(row.getUnresolvedConditions()).stream().filter(ConditionResult::required).toList());
+	}
+
+	private List<ConditionResult> readConditions(String value) {
+		return value == null ? List.of() : json.readValue(value, CONDITIONS_TYPE);
+	}
+
+	private Long dDay(Instant applicationEndAt) {
+		if (applicationEndAt == null) {
+			return null;
+		}
+		LocalDate today = LocalDate.now(clock.withZone(KOREA));
+		LocalDate deadline = applicationEndAt.atZone(KOREA).toLocalDate();
+		return ChronoUnit.DAYS.between(today, deadline);
 	}
 
 	private String snapshot(StudentProfileResponse profile) {
