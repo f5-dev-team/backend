@@ -5,6 +5,7 @@ import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -38,7 +39,7 @@ class AnalysisResultEvaluator {
 	private static final String AGE = "age";
 	private static final String DEPARTMENT = "department";
 	private static final String CAMPUS = "campus";
-	private static final Pattern CAMPUS_TITLE_TAG = Pattern.compile("(?U)\\G\\s*\\[(글로벌|메디컬|공통)\\]");
+	private static final Pattern CAMPUS_TITLE_TAG = Pattern.compile("\\[(글로벌|메디컬|공통)\\]");
 	private static final String INCOME_BRACKET = "incomeBracket";
 	private static final String RESIDENCE = "residenceAddress";
 	private static final Pattern SIMPLE_DEPARTMENT_TARGET = Pattern.compile(
@@ -173,7 +174,7 @@ class AnalysisResultEvaluator {
 		if (title == null) {
 			return null;
 		}
-		var tags = new HashSet<String>();
+		var tags = new LinkedHashSet<String>();
 		var matcher = CAMPUS_TITLE_TAG.matcher(title);
 		while (matcher.find()) {
 			tags.add(matcher.group(1));
@@ -185,8 +186,12 @@ class AnalysisResultEvaluator {
 				? profileProperties.departmentCampuses().get(departmentCode.asString()) : null;
 		JsonNode actualValue = actual == null ? null : json.getNodeFactory().stringNode(actual.label());
 		if (tags.size() > 1) {
+			String titleTags = "[" + String.join("] [", tags) + "]";
+			String affiliation = actual == null ? "학생의 소속 캠퍼스를 확인할 수 없습니다."
+					: "학생 소속은 " + actual.label() + "입니다.";
 			return new CampusDecision(ConditionStatus.NEEDS_REVIEW, ConditionReason.UNSUPPORTED_RULE, actualValue,
-					"공고 대상 캠퍼스 확인", "공고 제목에 서로 다른 캠퍼스 태그가 있어 지원 대상 확인이 필요합니다.");
+					"공고 제목 태그 " + titleTags,
+					"공고 제목의 캠퍼스 태그 " + titleTags + "가 서로 다릅니다. " + affiliation + " 지원 대상 확인이 필요합니다.");
 		}
 		Campus expected = tags.contains("글로벌") ? Campus.GLOBAL : Campus.MEDICAL;
 		String description = expected.label() + " 소속만 지원 가능";
