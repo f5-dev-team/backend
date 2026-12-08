@@ -7,6 +7,7 @@ import com.f5.scholarship_backend.domain.analysis.dto.AnalysisCreateResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisEvidenceResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisRecommendationsResponse;
 import com.f5.scholarship_backend.domain.analysis.dto.AnalysisStatusResponse;
+import com.f5.scholarship_backend.domain.analysis.dto.AnalysisTopRecommendationsResponse;
 import com.f5.scholarship_backend.domain.analysis.enums.RecommendationSort;
 import com.f5.scholarship_backend.domain.analysis.service.AnalysisService;
 import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
@@ -75,6 +76,15 @@ public class AnalysisController implements AnalysisControllerDocs {
 		var result = analysisService.findRecommendations(requireUserId(principal), analysisId, page, size,
 				eligibilityStatus, sort);
 
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+				.body(ApiResponse.of(result, RequestIdFilter.getRequestId(servletRequest)));
+	}
+
+	@Override
+	@GetMapping("/{analysisId}/recommendations/top")
+	public ResponseEntity<ApiResponse<AnalysisTopRecommendationsResponse>> getTopRecommendations(
+			@PathVariable String analysisId, Principal principal, HttpServletRequest servletRequest) {
+		var result = analysisService.findTopRecommendations(requireUserId(principal), analysisId);
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
 				.body(ApiResponse.of(result, RequestIdFilter.getRequestId(servletRequest)));
 	}
