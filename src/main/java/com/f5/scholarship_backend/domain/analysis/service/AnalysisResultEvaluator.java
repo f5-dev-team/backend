@@ -24,6 +24,7 @@ import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition
 import com.f5.scholarship_backend.domain.student.config.ResidenceCodeCatalog;
 import com.f5.scholarship_backend.domain.student.config.StudentProfileProperties;
 import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest.SpecialEligibility;
+import com.f5.scholarship_backend.domain.student.enums.Campus;
 import com.f5.scholarship_backend.domain.student.enums.EnrollmentStatus;
 import com.f5.scholarship_backend.domain.student.enums.Gender;
 import org.springframework.stereotype.Component;
@@ -36,6 +37,8 @@ class AnalysisResultEvaluator {
 	private static final String DECIMAL = "[0-9]+(?:\\.[0-9]+)?";
 	private static final String AGE = "age";
 	private static final String DEPARTMENT = "department";
+	private static final String CAMPUS = "campus";
+	private static final Pattern CAMPUS_TITLE_TAG = Pattern.compile("(?U)\\G\\s*\\[(글로벌|메디컬|공통)\\]");
 	private static final String INCOME_BRACKET = "incomeBracket";
 	private static final String RESIDENCE = "residenceAddress";
 	private static final Pattern SIMPLE_DEPARTMENT_TARGET = Pattern.compile(
@@ -102,6 +105,13 @@ class AnalysisResultEvaluator {
 
 	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
 			Instant startAt, Instant endAt, NoticeSource noticeSource, Predicate<ScholarshipCondition> verifiedBodyQuote) {
+		return evaluate(profile, conditions, requirementsComplete, acceptedAt, startAt, endAt, noticeSource,
+				verifiedBodyQuote, null);
+	}
+
+	Result evaluate(JsonNode profile, List<ScholarshipCondition> conditions, boolean requirementsComplete, Instant acceptedAt,
+			Instant startAt, Instant endAt, NoticeSource noticeSource, Predicate<ScholarshipCondition> verifiedBodyQuote,
+			String title) {
 		var evaluations = new ArrayList<ConditionEvaluation>();
 		var evidence = new ArrayList<EvaluatedCondition>();
 		var unmet = new ArrayList<ConditionResult>();
@@ -138,14 +148,62 @@ class AnalysisResultEvaluator {
 			}
 		}
 
-		var finalResult = evaluator.evaluate(evaluations, requirementsComplete);
+		var campus = evaluateCampus(profile.path("departmentCode"), title);
+		if (campus != null) {
+			evaluations.add(new ConditionEvaluation(CAMPUS, true, campus.status(), null, campus.reason()));
+			if (campus.status() != ConditionStatus.MET) {
+				var detail = new ConditionResult(null, CAMPUS, true, campus.actualCampus(), campus.description(),
+						null, null, campus.reason(), campus.message());
+				(campus.status() == ConditionStatus.NOT_MET ? unmet : unresolved).add(detail);
+			}
+		}
+
+		// A passing title tag cannot substitute for missing document conditions.
+		var finalResult = evaluator.evaluate(evaluations, requirementsComplete && !conditions.isEmpty());
 		for (ConditionReason reason : finalResult.reviewReasons()) {
 			unresolved.add(new ConditionResult(null, "other", true, null, "공고 자격조건 확인",
 					null, null, reason, "저장된 자격조건을 확인할 수 없습니다."));
 		}
 		return new Result(finalResult.status(), periodAt(acceptedAt, startAt, endAt),
-				List.of(summary(finalResult.status())), unmet, unresolved, evidence);
+				campus == null ? List.of(summary(finalResult.status())) : List.of(summary(finalResult.status()), campus.message()),
+				unmet, unresolved, evidence);
 	}
+
+	private CampusDecision evaluateCampus(JsonNode departmentCode, String title) {
+		if (title == null) {
+			return null;
+		}
+		var tags = new HashSet<String>();
+		var matcher = CAMPUS_TITLE_TAG.matcher(title);
+		while (matcher.find()) {
+			tags.add(matcher.group(1));
+		}
+		if (tags.isEmpty() || tags.equals(Set.of("공통"))) {
+			return null;
+		}
+		Campus actual = departmentCode.isString()
+				? profileProperties.departmentCampuses().get(departmentCode.asString()) : null;
+		JsonNode actualValue = actual == null ? null : json.getNodeFactory().stringNode(actual.label());
+		if (tags.size() > 1) {
+			return new CampusDecision(ConditionStatus.NEEDS_REVIEW, ConditionReason.UNSUPPORTED_RULE, actualValue,
+					"공고 대상 캠퍼스 확인", "공고 제목에 서로 다른 캠퍼스 태그가 있어 지원 대상 확인이 필요합니다.");
+		}
+		Campus expected = tags.contains("글로벌") ? Campus.GLOBAL : Campus.MEDICAL;
+		String description = expected.label() + " 소속만 지원 가능";
+		if (actual == null) {
+			return new CampusDecision(ConditionStatus.NEEDS_REVIEW, ConditionReason.PROFILE_VALUE_MISSING, null,
+					description, "공고 대상은 " + expected.label() + "이며 학생의 소속 캠퍼스 확인이 필요합니다.");
+		}
+		if (actual != expected) {
+			return new CampusDecision(ConditionStatus.NOT_MET, ConditionReason.CONDITION_NOT_MET, actualValue,
+					description, "공고 대상은 " + expected.label() + "이며 학생 소속은 " + actual.label() + "입니다.");
+		}
+		return new CampusDecision(ConditionStatus.MET, null, actualValue, description,
+				"학생 소속 " + actual.label() + "가 공고의 캠퍼스 조건을 충족합니다.");
+	}
+
+	private record CampusDecision(ConditionStatus status, ConditionReason reason, JsonNode actualCampus,
+			String description, String message) { }
 
 	private EvaluatedValue evaluateAge(ScholarshipCondition condition, JsonNode birthDate,
 			Predicate<ScholarshipCondition> verifiedBodyQuote) {

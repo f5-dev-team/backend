@@ -99,6 +99,50 @@ class AnalysisWorkerIntegrationTest {
 		}
 	}
 
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
+			[글로벌] [글로벌] 합성 공고, CS, true, ELIGIBLE,
+			[메디컬] 합성 공고, CS, true, INELIGIBLE, CONDITION_NOT_MET
+			[글로벌] 합성 공고, NURSING, true, INELIGIBLE, CONDITION_NOT_MET
+			[메디컬] 합성 공고, NURSING, true, ELIGIBLE,
+			[공통] 합성 공고, CS, true, ELIGIBLE,
+			합성 공고 [메디컬], CS, true, ELIGIBLE,
+			[메디컬] 합성 공고, , true, NEEDS_REVIEW, PROFILE_VALUE_MISSING
+			[공통][메디컬] 합성 공고, CS, true, NEEDS_REVIEW, UNSUPPORTED_RULE
+			[글로벌] 합성 공고, CS, false, NEEDS_REVIEW,
+			""")
+	void evaluatesPinnedTitleCampusAndReturnsThePersistedReason(String title, String department, boolean hasCondition,
+			String expectedStatus, String expectedReason) {
+		String departmentValue = department == null ? "null" : "\"" + department + "\"";
+		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"CS\"", departmentValue),
+				StudentProfileSaveRequest.class));
+		long scholarship = addScholarship("campus", "READY");
+		jdbc.update("update scholarship_versions set title = ? where scholarship_id = ? and version = 1", title, scholarship);
+		if (hasCondition) {
+			addCondition(scholarship, 1, "grade", "GTE", "2", "", true);
+		}
+
+		String analysisId = analyses.create(userId, profile.profile().version()).analysisId();
+		addVersion(scholarship, 2);
+		assertThat(worker.runNext()).isTrue();
+
+		var recommendation = analyses.findRecommendations(userId, analysisId, 0, 20, null).items().get(0);
+		assertThat(recommendation.scholarshipVersion()).isEqualTo(1);
+		assertThat(recommendation.eligibilityStatus().name()).isEqualTo(expectedStatus);
+		var findings = java.util.stream.Stream.concat(recommendation.unmetConditions().stream(),
+				recommendation.unresolvedConditions().stream()).filter(item -> "campus".equals(item.field())).toList();
+		if (expectedReason != null) {
+			assertThat(findings).singleElement().satisfies(item -> {
+				assertThat(item.reasonCode().name()).isEqualTo(expectedReason);
+				assertThat(recommendation.reasons()).contains(item.message());
+			});
+		} else {
+			assertThat(findings).isEmpty();
+		}
+		assertThat(analyses.findEvidence(userId, analysisId, Long.toString(scholarship)).reasons())
+				.isEqualTo(recommendation.reasons());
+	}
+
 	@Test
 	void completesFromPinnedVersionsAndPersistsAllOutcomeTypes() {
 		long eligible = addScholarship("eligible", "READY");
