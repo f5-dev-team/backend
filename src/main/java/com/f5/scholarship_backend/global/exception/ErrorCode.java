@@ -11,6 +11,7 @@ public enum ErrorCode {
 	EMAIL_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
 	PROFILE_REQUIRED(HttpStatus.CONFLICT, "학생 정보를 먼저 저장해 주세요."),
 	VERSION_CONFLICT(HttpStatus.CONFLICT, "정보가 변경되었습니다. 최신 정보를 확인해 주세요."),
+	SCHOLARSHIP_STATE_CONFLICT(HttpStatus.CONFLICT, "현재 상태에서는 요청을 처리할 수 없습니다."),
 	ANALYSIS_NOT_COMPLETED(HttpStatus.CONFLICT, "분석이 아직 완료되지 않았습니다."),
 	ANALYSIS_FAILED(HttpStatus.CONFLICT, "분석에 실패했습니다. 새 분석을 요청해 주세요."),
 	RATE_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."),
