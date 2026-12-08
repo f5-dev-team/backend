@@ -44,13 +44,15 @@ class DocumentAnalysisClientTest {
 					URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "fixture");
 			var client = new DocumentAnalysisClient(properties, json);
 			var accepted = client.submit(new DocumentAnalysisRequest("1001", 2, null,
-					List.of(new Document("3001", "scholarship-originals/example.pdf"))));
+					List.of(new Document("3001", "scholarship-originals/example.pdf")), "2023-12-08", "장학 공고"));
 			var result = client.read(accepted.analysisId());
 
 			var request = json.readTree(submitted.get());
 			assertThat(request.path("scholarshipId").asString()).isEqualTo("1001");
 			assertThat(request.path("scholarshipVersion").asInt()).isEqualTo(2);
 			assertThat(request.path("sourceText").isNull()).isTrue();
+			assertThat(request.path("publishedDate").asString()).isEqualTo("2023-12-08");
+			assertThat(request.path("title").asString()).isEqualTo("장학 공고");
 			assertThat(request.path("documents").get(0).path("objectKey").asString())
 					.isEqualTo("scholarship-originals/example.pdf");
 			assertThat(polled.get()).isEqualTo("/api/ai/document-analyses/doc-501");
@@ -77,7 +79,7 @@ class DocumentAnalysisClientTest {
 			var properties = new DocumentAnalysisProperties(true,
 					URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "fixture");
 			var client = new DocumentAnalysisClient(properties, new JsonMapper());
-			assertThatThrownBy(() -> client.submit(new DocumentAnalysisRequest("1001", 2, "본문", List.of())))
+			assertThatThrownBy(() -> client.submit(new DocumentAnalysisRequest("1001", 2, "본문", List.of(), null, "장학 공고")))
 					.isInstanceOfSatisfying(DocumentException.class, error -> assertThat(error.code()).isEqualTo(code));
 			assertThatThrownBy(() -> client.read("doc-501"))
 					.isInstanceOfSatisfying(DocumentException.class, error -> assertThat(error.code()).isEqualTo(code));

@@ -77,11 +77,15 @@ class DocumentAnalysisIntegrationTest {
 				[{"name":"원본.pdf","url":"https://example.test/file"}]
 				""");
 		long document = addDocument(scholarship);
+		jdbc.update("update scholarship_versions set published_date = ? where scholarship_id = ? and version = 1",
+				java.time.LocalDate.of(2023, 12, 8), scholarship);
 		when(client.submit(any())).thenAnswer(call -> {
 			DocumentAnalysisRequest request = call.getArgument(0);
 			assertThat(request.scholarshipId()).isEqualTo(Long.toString(scholarship));
 			assertThat(request.scholarshipVersion()).isEqualTo(1);
 			assertThat(request.sourceText()).isEqualTo("공고 본문");
+			assertThat(request.publishedDate()).isEqualTo("2023-12-08");
+			assertThat(request.title()).isEqualTo("합성 공고");
 			assertThat(request.documents()).singleElement().satisfies(file -> {
 				assertThat(file.documentId()).isEqualTo(Long.toString(document));
 				assertThat(file.objectKey()).isEqualTo("scholarship-originals/notice.pdf");
@@ -262,7 +266,8 @@ class DocumentAnalysisIntegrationTest {
 			when(client.submit(any())).thenReturn(new Accepted("doc-501", "QUEUED"));
 			worker.runOnce();
 			verify(client).submit(new DocumentAnalysisRequest(Long.toString(id), 1, "공고 본문",
-					List.of(new DocumentAnalysisRequest.Document(Long.toString(document), "scholarship-originals/notice.pdf"))));
+					List.of(new DocumentAnalysisRequest.Document(Long.toString(document), "scholarship-originals/notice.pdf")),
+					null, post.title()));
 		} else {
 			assertThat(attachments.get(1).path("documentId").isNull()).isTrue();
 			worker.runOnce();

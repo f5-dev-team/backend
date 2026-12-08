@@ -86,7 +86,7 @@ public class ScholarshipCollector {
 		}
 		int version = latest == null ? 1 : Math.addExact(latest.getVersion(), 1);
 		var savedVersion = versions.save(new ScholarshipVersion(scholarship.getId(), version, post.title(),
-				post.sourceUrl().toString(), post.bodyHtml(), null, clock.instant()));
+				post.sourceUrl().toString(), post.bodyHtml(), null, post.publishedDate(), clock.instant()));
 		var attachmentDocuments = documents.link(scholarship.getId(), version, files);
 		var sourceAttachments = post.attachments().stream().map(attachment ->
 				new SourceAttachment(attachment.name(), attachment.url(), attachmentDocuments.get(attachment))).toList();
