@@ -213,7 +213,9 @@ class DocumentAnalysisState {
 		List<DocumentAnalysisRequest.Document> inputs = files.stream()
 				.map(file -> new DocumentAnalysisRequest.Document(file.getDocumentId().toString(), file.getObjectKey()))
 				.toList();
-		return new DocumentAnalysisRequest(Long.toString(id), version.getVersion(), text.isBlank() ? null : text, inputs);
+		var publishedDate = version.getPublishedDate();
+		return new DocumentAnalysisRequest(Long.toString(id), version.getVersion(), text.isBlank() ? null : text, inputs,
+				publishedDate == null ? null : publishedDate.toString(), version.getTitle());
 	}
 
 	private void validateSourceAttachments(ScholarshipVersion version, List<DocumentAnalysisSource> files) {

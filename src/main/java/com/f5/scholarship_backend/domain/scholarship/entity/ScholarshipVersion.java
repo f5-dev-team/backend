@@ -2,6 +2,7 @@ package com.f5.scholarship_backend.domain.scholarship.entity;
 
 import java.io.Serializable;
 import java.time.Instant;
+import java.time.LocalDate;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -20,6 +21,7 @@ public class ScholarshipVersion {
 	@Column(nullable = false, length = 255) private String title;
 	private String organization;
 	@Column(columnDefinition = "TEXT") private String description;
+	@Column(name = "published_date") private LocalDate publishedDate;
 	@Column(name = "application_start_at") private Instant applicationStartAt;
 	@Column(name = "application_end_at") private Instant applicationEndAt;
 	@Column(name = "application_period_text", columnDefinition = "TEXT") private String applicationPeriodText;
@@ -35,19 +37,25 @@ public class ScholarshipVersion {
 	/** 확정 날짜를 추측하지 않고 새 크롤링 원문 버전을 추가한다. */
 	public ScholarshipVersion(Long scholarshipId, int version, String title, String sourceUrl,
 			String sourceText, String sourceAttachments, Instant now) {
+		this(scholarshipId, version, title, sourceUrl, sourceText, sourceAttachments, null, now);
+	}
+
+	public ScholarshipVersion(Long scholarshipId, int version, String title, String sourceUrl,
+			String sourceText, String sourceAttachments, LocalDate publishedDate, Instant now) {
 		this.scholarshipId = scholarshipId;
 		this.version = version;
 		this.title = title;
 		this.sourceUrl = sourceUrl;
 		this.sourceText = sourceText;
 		this.sourceAttachments = sourceAttachments;
+		this.publishedDate = publishedDate;
 		this.createdAt = now;
 		this.origin = "CRAWLER";
 	}
 
 	public ScholarshipVersion revised(int nextVersion, long editor, Instant now, String title, String organization,
 			String description, Instant start, Instant end, String periodText, Boolean requirementsComplete) {
-		var revision = new ScholarshipVersion(scholarshipId, nextVersion, title, sourceUrl, sourceText, sourceAttachments, now);
+		var revision = new ScholarshipVersion(scholarshipId, nextVersion, title, sourceUrl, sourceText, sourceAttachments, publishedDate, now);
 		revision.organization = organization;
 		revision.description = description;
 		revision.applicationStartAt = start;
