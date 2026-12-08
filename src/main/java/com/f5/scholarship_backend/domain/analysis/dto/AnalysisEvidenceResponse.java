@@ -14,6 +14,7 @@ public record AnalysisEvidenceResponse(
 		List<Document> documents,
 		List<Evidence> items,
 		Map<String, AiOpinion> aiOpinions,
+		@Schema(description = "분석 시점 판정 사유. 제목 태그를 판정한 캠퍼스 사유를 포함할 수 있습니다.") List<String> reasons,
 		@Schema(nullable = true) String message
 ) {
 	public record Document(String documentId, String fileName, String fileType) { }

@@ -25,7 +25,7 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 	@Query("""
 			select i as item, v.version as version, v.applicationStartAt as startAt, v.applicationEndAt as endAt,
 			       v.requirementsComplete as requirementsComplete, v.sourceUrl as sourceUrl, v.sourceText as sourceText,
-			       v.organization as organization
+			       v.organization as organization, v.title as title
 			from AnalysisItem i left join ScholarshipVersion v
 			    on v.scholarshipId = i.scholarshipId and v.version = i.scholarshipVersion
 			where i.analysisId = :analysisId and i.exclusionReason is null
@@ -42,6 +42,7 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 		String getSourceUrl();
 		String getSourceText();
 		String getOrganization();
+		String getTitle();
 	}
 
 	String COMPLETED_RESULTS = """
@@ -67,11 +68,12 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 	@Query("""
 			select i.scholarshipVersion as scholarshipVersion, i.evidenceStatus as evidenceStatus,
 			       i.evidenceMessage as evidenceMessage, v.sourceUrl as sourceUrl,
-			       i.unresolvedConditions as unresolvedConditions
+			       i.unresolvedConditions as unresolvedConditions, i.reasons as reasons
 			""" + COMPLETED_RESULTS + "and i.scholarshipId = :scholarshipId")
 	Optional<EvidenceTarget> findEvidenceTarget(long analysisId, long scholarshipId);
 
 	interface EvidenceTarget {
+		String getReasons();
 		int getScholarshipVersion();
 		EvidenceStatus getEvidenceStatus();
 		String getUnresolvedConditions();
