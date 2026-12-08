@@ -86,7 +86,7 @@ class StudentProfileApiIntegrationTest {
 		mockMvc.perform(get(PROFILE_URL).header("Authorization", first.authorization()))
 				.andExpect(status().isOk())
 				.andExpect(header().string("Cache-Control", "no-store"))
-				.andExpect(jsonPath("$.data", aMapWithSize(13)))
+				.andExpect(jsonPath("$.data", aMapWithSize(14)))
 				.andExpect(jsonPath("$.data.departmentCode").value("CS"))
 				.andExpect(jsonPath("$.data.previousSemesterGpa").value(org.hamcrest.Matchers.nullValue()))
 				.andExpect(jsonPath("$.data.specialEligibility").value(org.hamcrest.Matchers.nullValue()))
@@ -119,6 +119,43 @@ class StudentProfileApiIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.version").value(2))
 				.andExpect(jsonPath("$.data.volunteerMinutes").value(0));
+	}
+
+	@Test
+	void distinguishesOmittedAndExplicitNullNationalityAndRejectsUnsupportedValues() throws Exception {
+		AuthenticatedUser user = registerAndLogin("nationality");
+		String profile = profile(750);
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(profile.replace("\"gender\":null", "\"gender\":null,\"nationalityType\":\"KOREAN\"")))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.data.nationalityType").value("KOREAN"));
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON).content(profile))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.nationalityType").value("KOREAN"))
+				.andExpect(jsonPath("$.data.version").value(1));
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(profile.replace("\"gender\":null", "\"gender\":null,\"nationalityType\":\"FOREIGNER\"")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.nationalityType").value("FOREIGNER"))
+				.andExpect(jsonPath("$.data.version").value(2));
+		mockMvc.perform(get(PROFILE_URL).header("Authorization", user.authorization()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.nationalityType").value("FOREIGNER"));
+		for (String invalid : List.of("0", "\"UNKNOWN\"")) {
+			mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+							.contentType(MediaType.APPLICATION_JSON)
+							.content(profile.replace("\"gender\":null", "\"gender\":null,\"nationalityType\":" + invalid)))
+					.andExpect(status().isBadRequest());
+		}
+		mockMvc.perform(put(PROFILE_URL).header("Authorization", user.authorization())
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(profile.replace("\"gender\":null", "\"gender\":null,\"nationalityType\":null")))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.nationalityType").value(org.hamcrest.Matchers.nullValue()))
+				.andExpect(jsonPath("$.data.version").value(3));
 	}
 
 	@Test

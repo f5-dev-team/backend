@@ -37,7 +37,7 @@ class StudentProfileServiceTest {
 		var service = new StudentProfileService(repository, users, new StudentProfileProperties(Map.of(), Map.of()),
 				new ResidenceCodeCatalog(), Clock.systemUTC());
 		var request = new StudentProfileSaveRequest("UNKNOWN_DEPARTMENT", 3, null, null, null, null,
-				null, null, null, null, null);
+				null, null, null, null, null, null);
 
 		assertThatThrownBy(() -> service.save("101", request))
 				.isInstanceOfSatisfying(BusinessException.class, exception ->

@@ -117,12 +117,12 @@ class CoreApiControllerTest {
 	void explicitlyNullFieldsAreAccepted() throws Exception {
 		ObjectNode body = (ObjectNode) mapper.readTree(PROFILE);
 		body.propertyNames().forEach(name -> body.putNull(name));
-		var response = new StudentProfileResponse(null, null, null, null, null, null, null, null, null, null, null, 1, TIME);
+		var response = new StudentProfileResponse(null, null, null, null, null, null, null, null, null, null, null, null, 1, TIME);
 		when(studentProfileService.save(eq("101"), any())).thenReturn(new StudentProfileSaveResult(response, true));
 		mockMvc.perform(put(PROFILE_URL).principal(() -> "101").contentType(MediaType.APPLICATION_JSON)
 						.content(body.toString()))
 				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.data", aMapWithSize(13)))
+				.andExpect(jsonPath("$.data", aMapWithSize(14)))
 				.andExpect(jsonPath("$.data.grade").value(nullValue()));
 	}
 
@@ -132,7 +132,7 @@ class CoreApiControllerTest {
 		mockMvc.perform(get(PROFILE_URL).principal(() -> "101"))
 				.andExpect(status().isOk())
 				.andExpect(header().string("Cache-Control", "no-store"))
-				.andExpect(jsonPath("$.data", aMapWithSize(13)))
+				.andExpect(jsonPath("$.data", aMapWithSize(14)))
 				.andExpect(jsonPath("$.data.gender").value(nullValue()))
 				.andExpect(jsonPath("$.data.version").value(7));
 		verify(studentProfileService).findForUser("101");
@@ -297,6 +297,6 @@ class CoreApiControllerTest {
 				new BigDecimal("3.3"), new BigDecimal("3.6"),
 				new IncomeAssessment(IncomeStatus.CALCULATED, 2026, 2, IncomeScale.TEN_BRACKETS, "4"),
 				null, 1200L, LocalDate.parse("2004-06-01"),
-				new Residence(ResidenceStatus.REGISTERED, "41", "41130"), null, 7, TIME);
+				new Residence(ResidenceStatus.REGISTERED, "41", "41130"), null, null, 7, TIME);
 	}
 }

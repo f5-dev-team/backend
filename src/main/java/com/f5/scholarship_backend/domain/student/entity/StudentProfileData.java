@@ -13,6 +13,7 @@ import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest.R
 import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest.SpecialEligibility;
 import com.f5.scholarship_backend.domain.student.enums.EnrollmentStatus;
 import com.f5.scholarship_backend.domain.student.enums.Gender;
+import com.f5.scholarship_backend.domain.student.enums.NationalityType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.EnumType;
@@ -38,12 +39,13 @@ public record StudentProfileData(
 		@Enumerated(EnumType.STRING) @Column(length = 20) ResidenceStatus residenceStatus,
 		@Column(length = 2) String sidoCode,
 		@Column(length = 5) String sigunguCode,
-		@Enumerated(EnumType.STRING) @Column(length = 16) Gender gender
+		@Enumerated(EnumType.STRING) @Column(length = 16) Gender gender,
+		@Enumerated(EnumType.STRING) @Column(name = "nationality_type", length = 16) NationalityType nationalityType
 ) {
 	static final StudentProfileData EMPTY = from(new StudentProfileSaveRequest(
-			null, null, null, null, null, null, null, null, null, null, null));
+			null, null, null, null, null, null, null, null, null, null, null, null), null);
 
-	public static StudentProfileData from(StudentProfileSaveRequest request) {
+	public static StudentProfileData from(StudentProfileSaveRequest request, NationalityType nationalityType) {
 		IncomeAssessment income = request.incomeAssessment();
 		Residence residence = request.residence();
 		return new StudentProfileData(
@@ -54,7 +56,7 @@ public record StudentProfileData(
 				income == null ? null : income.bracket(), request.specialEligibility(), request.volunteerMinutes(),
 				request.birthDate(), residence == null ? null : residence.status(),
 				residence == null ? null : residence.sidoCode(), residence == null ? null : residence.sigunguCode(),
-				request.gender());
+				request.gender(), nationalityType);
 	}
 
 	StudentProfileResponse toResponse(long version, OffsetDateTime updatedAt) {
@@ -62,7 +64,7 @@ public record StudentProfileData(
 				: new IncomeAssessment(incomeStatus, incomeYear, incomeSemester, incomeScale, incomeBracketCode);
 		Residence residence = residenceStatus == null ? null : new Residence(residenceStatus, sidoCode, sigunguCode);
 		return new StudentProfileResponse(departmentCode, grade, enrollmentStatus, cumulativeGpa,
-				previousSemesterGpa, income, specialEligibility, volunteerMinutes, birthDate, residence, gender,
+				previousSemesterGpa, income, specialEligibility, volunteerMinutes, birthDate, residence, gender, nationalityType,
 				version, updatedAt);
 	}
 
