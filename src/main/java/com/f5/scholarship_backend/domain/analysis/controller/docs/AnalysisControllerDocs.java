@@ -108,6 +108,9 @@ public interface AnalysisControllerDocs {
 	@Operation(operationId = "getRecommendationEvidence", summary = "장학금 판정 근거 조회",
 			description = "완료된 본인 분석의 장학금별 원문 근거를 조회합니다. "
 					+ "근거별 필수 여부와 저장된 필수·우대조건의 미충족·미확인 판정 결과를 구분합니다. "
+					+ "각 판정 결과는 분석 당시 버전의 우선순위가 지정된 TEXT 조건을 우선 정렬하고, "
+					+ "동일 우선순위는 학적·학년·학점·소득·거주지·학과·나이·봉사·성별·기타 순, "
+					+ "그 외 조건은 조건 ID 순으로 배치합니다. "
 					+ "저장된 근거가 없으면 UNAVAILABLE과 분석 당시 원문 정보를 반환합니다.")
 	@SecurityRequirement(name = "bearerAuth")
 	@ApiResponses({
