@@ -7,7 +7,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -868,17 +867,22 @@ class AnalysisWorkerIntegrationTest {
 	void sortsOnlyTextFindingsByPriorityFromTheAnalyzedVersion() throws Exception {
 		long scholarship = addScholarship("ranked-evidence", "READY");
 		String first = addCondition(scholarship, 1, "other", "TEXT", null, "추천서 필요", true);
-		String tiedA = addCondition(scholarship, 1, "other", "TEXT", null, "면접 필요", true);
-		String tiedB = addCondition(scholarship, 1, "other", "TEXT", null, "자격증 필요", true);
-		String unranked = addCondition(scholarship, 1, "other", "TEXT", null, "서류 필요", true);
-		String structured = addCondition(scholarship, 1, "grade", "GTE", "4", "", true);
-		String preferred = addCondition(scholarship, 1, "other", "TEXT", null, "수상자 우대", false);
-		String preferredUnranked = addCondition(scholarship, 1, "other", "TEXT", null, "봉사자 우대", false);
+		String tiedPreviousGpa = addRankedTextFixture(scholarship, 1, "previousSemesterGpa", true);
+		String tiedCumulativeGpa = addRankedTextFixture(scholarship, 2, "cumulativeGpa", true);
+		String tiedEnrollment = addRankedTextFixture(scholarship, 3, "enrollmentStatus", true);
+		String unranked = addRankedTextFixture(scholarship, 4, "other", true);
+		String structured = addCondition(scholarship, 1, "grade", "GTE", "4", "", true, evidenceConditionId(5));
+		String preferredOther = addRankedTextFixture(scholarship, 6, "other", false);
+		String preferredGrade = addRankedTextFixture(scholarship, 7, "grade", false);
+		String preferredUnranked = addRankedTextFixture(scholarship, 8, "other", false);
 		jdbc.update("""
 				update scholarship_conditions
 				set priority = case when condition_id = ? then 0 when condition_id in (?, ?) then 1 else 2 end
-				where scholarship_id = ? and version = 1 and condition_id in (?, ?, ?, ?, ?)
-				""", structured, first, preferred, scholarship, structured, first, preferred, tiedA, tiedB);
+				where scholarship_id = ? and version = 1 and condition_id in (?, ?, ?, ?, ?, ?, ?)
+				""", structured, first, preferredOther, scholarship, structured, first, preferredOther,
+				preferredGrade, tiedEnrollment, tiedPreviousGpa, tiedCumulativeGpa);
+		jdbc.update("update scholarship_conditions set priority = 1 where scholarship_id = ? and condition_id = ?",
+				scholarship, preferredGrade);
 		long id = startAnalysis();
 		addVersion(scholarship, 2);
 		jdbc.update("""
@@ -891,15 +895,13 @@ class AnalysisWorkerIntegrationTest {
 				""", unranked, scholarship);
 		assertThat(worker.runNext()).isTrue();
 
-		var expectedRequired = new ArrayList<String>();
-		expectedRequired.add(first);
-		expectedRequired.addAll(Stream.of(tiedA, tiedB).sorted().toList());
-		expectedRequired.addAll(Stream.of(unranked, structured).sorted().toList());
 		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", authorization(userId, UserRole.USER)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.scholarshipVersion").value(1))
-				.andExpect(jsonPath("$.data.requiredConditions[*].conditionId", contains(expectedRequired.toArray(String[]::new))))
-				.andExpect(jsonPath("$.data.preferredConditions[*].conditionId", contains(preferred, preferredUnranked)))
+				.andExpect(jsonPath("$.data.requiredConditions[*].conditionId",
+						contains(first, tiedEnrollment, tiedPreviousGpa, tiedCumulativeGpa, unranked, structured)))
+				.andExpect(jsonPath("$.data.preferredConditions[*].conditionId",
+						contains(preferredGrade, preferredOther, preferredUnranked)))
 				.andExpect(jsonPath("$.data.requiredConditions[?(@.conditionId == '%s')].gap"
 						.formatted(structured), contains(1)));
 	}
@@ -1195,9 +1197,21 @@ class AnalysisWorkerIntegrationTest {
 				""", utc(now.minusSeconds(60)), utc(now.plusSeconds(3600)), id, version);
 	}
 
+	private String addRankedTextFixture(long id, int fixtureId, String field, boolean required) {
+		return addCondition(id, 1, field, "TEXT", null, "공고 확인 필요", required, evidenceConditionId(fixtureId));
+	}
+
+	private static String evidenceConditionId(int fixtureId) {
+		return "00000000-0000-0000-0000-%012d".formatted(fixtureId);
+	}
+
 	private String addCondition(long id, int version, String field, String operator, String value,
 			String quote, boolean required) {
-		String conditionId = UUID.randomUUID().toString();
+		return addCondition(id, version, field, operator, value, quote, required, UUID.randomUUID().toString());
+	}
+
+	private String addCondition(long id, int version, String field, String operator, String value,
+			String quote, boolean required, String conditionId) {
 		jdbc.update("""
 				insert into scholarship_conditions
 				    (scholarship_id, version, condition_id, field_name, operator, expected_value,

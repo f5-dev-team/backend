@@ -227,6 +227,8 @@ public class AnalysisService {
 		var findings = Stream.concat(unmet.stream(), unresolved.stream())
 				.sorted(Comparator.comparing((ConditionResult condition) -> priorityByCondition.get(condition.conditionId()),
 								Comparator.nullsLast(Comparator.naturalOrder()))
+						.thenComparingInt(condition -> priorityByCondition.get(condition.conditionId()) == null
+								? 0 : evidenceFieldOrder(condition.field()))
 						.thenComparing(ConditionResult::conditionId, Comparator.nullsLast(Comparator.naturalOrder())))
 				.toList();
 
@@ -262,6 +264,21 @@ public class AnalysisService {
 				target.getSourceUrl(), documents, results, aiOpinions, json.readValue(target.getReasons(), REASONS_TYPE),
 				message, findings.stream().filter(ConditionResult::required).toList(),
 				findings.stream().filter(condition -> !condition.required()).toList());
+	}
+
+	private static int evidenceFieldOrder(String field) {
+		return switch (field == null ? "" : field) {
+			case "enrollmentStatus" -> 0;
+			case "grade" -> 1;
+			case "cumulativeGpa", "previousSemesterGpa" -> 2;
+			case "incomeBracket" -> 3;
+			case "residenceAddress" -> 4;
+			case "department" -> 5;
+			case "age" -> 6;
+			case "volunteerHours" -> 7;
+			case "gender" -> 8;
+			default -> 9;
+		};
 	}
 
 	private AnalysisJob findCompletedOwnedJob(String userId, String analysisId) {
