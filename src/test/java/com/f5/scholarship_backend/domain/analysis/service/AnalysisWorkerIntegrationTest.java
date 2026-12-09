@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
@@ -14,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
+import com.f5.scholarship_backend.domain.analysis.dto.ConditionResult;
 import com.f5.scholarship_backend.domain.analysis.enums.AnalysisStatus;
 import com.f5.scholarship_backend.domain.document.entity.ScholarshipDocument;
 import com.f5.scholarship_backend.domain.document.entity.VersionDocument;
@@ -21,6 +23,7 @@ import com.f5.scholarship_backend.domain.document.enums.OriginalFileType;
 import com.f5.scholarship_backend.domain.document.model.StoredAttachment;
 import com.f5.scholarship_backend.domain.document.repository.ScholarshipDocumentRepository;
 import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepository;
+import com.f5.scholarship_backend.domain.matching.enums.ConditionReason;
 import com.f5.scholarship_backend.domain.scholarship.entity.Scholarship;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipVersion;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
@@ -816,6 +819,7 @@ class AnalysisWorkerIntegrationTest {
 		long eligible = addScholarship("separated-top", "READY");
 		addCondition(eligible, 1, "grade", "EQ", "3", "", true);
 		String topPreferred = addCondition(eligible, 1, "grade", "GTE", "4", "", false);
+		String topPreferredReview = addCondition(eligible, 1, "other", "TEXT", null, "추천서", false);
 		long id = startAnalysis();
 		addVersion(scholarship, 2);
 		jdbc.update("""
@@ -830,6 +834,7 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(queryResult(id, scholarship, "unmet_conditions")).contains(required, preferred);
 		assertThat(queryResult(id, scholarship, "unresolved_conditions")).contains(review);
 		assertThat(queryResult(id, eligible, "unmet_conditions")).contains(topPreferred);
+		assertThat(queryResult(id, eligible, "unresolved_conditions")).contains(topPreferredReview);
 
 		String bearer = authorization(userId, UserRole.USER);
 		mockMvc.perform(get(recommendationsUrl(id)).header("Authorization", bearer))
@@ -837,11 +842,19 @@ class AnalysisWorkerIntegrationTest {
 				.andExpect(jsonPath("$.data.items[?(@.scholarshipId == '%s')].unmetConditions[0,1].conditionId"
 						.formatted(scholarship), containsInAnyOrder(required, requiredNonNumeric)))
 				.andExpect(jsonPath("$.data.items[?(@.scholarshipId == '%s')].unresolvedConditions[0].conditionId"
-						.formatted(scholarship)).isEmpty());
+						.formatted(scholarship)).isEmpty())
+				.andExpect(jsonPath("$.data.items[?(@.scholarshipId == '%s')].reasons[0]".formatted(eligible),
+						contains("필수 자격조건을 충족했습니다.")))
+				.andExpect(jsonPath("$.data.items[?(@.scholarshipId == '%s')].unmetConditions[0]".formatted(eligible))
+						.isEmpty())
+				.andExpect(jsonPath("$.data.items[?(@.scholarshipId == '%s')].unresolvedConditions[0]".formatted(eligible))
+						.isEmpty());
 		mockMvc.perform(get(recommendationsUrl(id) + "/top").header("Authorization", bearer))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(Long.toString(eligible))))
-				.andExpect(jsonPath("$.data.items[0].unmetConditions").isEmpty());
+				.andExpect(jsonPath("$.data.items[0].reasons", contains("필수 자격조건을 충족했습니다.")))
+				.andExpect(jsonPath("$.data.items[0].unmetConditions").isEmpty())
+				.andExpect(jsonPath("$.data.items[0].unresolvedConditions").isEmpty());
 
 		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", bearer))
 				.andExpect(status().isOk())
@@ -861,6 +874,11 @@ class AnalysisWorkerIntegrationTest {
 						.formatted(preferred), contains("ENROLLED")))
 				.andExpect(jsonPath("$.data.preferredConditions[?(@.conditionId == '%s')].reasonCode"
 						.formatted(review), contains("UNSUPPORTED_RULE")));
+		mockMvc.perform(get(evidenceUrl(id, eligible)).header("Authorization", bearer))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.preferredConditions[*].conditionId",
+						contains(Stream.of(topPreferred, topPreferredReview).sorted().toArray(String[]::new))))
+				.andExpect(jsonPath("$.data.requiredConditions").isEmpty());
 	}
 
 	@Test
@@ -904,6 +922,43 @@ class AnalysisWorkerIntegrationTest {
 						contains(preferredGrade, preferredOther, preferredUnranked)))
 				.andExpect(jsonPath("$.data.requiredConditions[?(@.conditionId == '%s')].gap"
 						.formatted(structured), contains(1)));
+	}
+
+	@Test
+	void ordersEveryFieldAndPlacesUnknownAndMissingConditionIdsLast() throws Exception {
+		long scholarship = addScholarship("all-evidence-fields", "READY");
+		List<String> fields = List.of("enrollmentStatus", "grade", "cumulativeGpa", "previousSemesterGpa",
+				"incomeBracket", "residenceAddress", "department", "age", "volunteerHours", "gender", "other");
+		var findings = new ArrayList<ConditionResult>();
+		var expected = new ArrayList<String>();
+		for (int index = 0; index < fields.size(); index++) {
+			String conditionId = evidenceConditionId(fields.size() - index);
+			addCondition(scholarship, 1, fields.get(index), "TEXT", null, "", true, conditionId);
+			findings.add(new ConditionResult(conditionId, fields.get(index), true, null, "확인", null, null,
+					ConditionReason.UNSUPPORTED_RULE, "확인"));
+			expected.add(conditionId);
+		}
+		// The two GPA fields share a group, so their IDs determine their relative order.
+		expected.set(2, evidenceConditionId(8));
+		expected.set(3, evidenceConditionId(9));
+		jdbc.update("update scholarship_conditions set priority = 1 where scholarship_id = ?", scholarship);
+		long id = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+		findings.add(new ConditionResult(null, "other", true, null, "확인", null, null,
+				ConditionReason.REQUIREMENTS_INCOMPLETE, "확인"));
+		findings.add(new ConditionResult("missing-condition", "grade", true, null, "확인", null, null,
+				ConditionReason.UNSUPPORTED_RULE, "확인"));
+		jdbc.update("update analysis_items set unresolved_conditions = ? FORMAT JSON where analysis_id = ? and scholarship_id = ?",
+				json.writeValueAsString(findings), id, scholarship);
+		expected.add("missing-condition");
+
+		mockMvc.perform(get(evidenceUrl(id, scholarship)).header("Authorization", authorization(userId, UserRole.USER)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.requiredConditions[0:12].conditionId",
+						contains(expected.toArray(String[]::new))))
+				.andExpect(jsonPath("$.data.requiredConditions[12].conditionId").value(nullValue()))
+				.andExpect(jsonPath("$.data.requiredConditions.length()").value(13))
+				.andExpect(jsonPath("$.data.preferredConditions").isEmpty());
 	}
 
 	@Test
