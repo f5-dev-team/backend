@@ -9,6 +9,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 
+import static com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipNoticeClassificationRepository.RECOMMENDATION_NOTICE_SCOPE;
+
 public interface ScholarshipRepository extends JpaRepository<Scholarship, Long> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select s from Scholarship s where s.sourceSite='GACHON_KOR' and s.sourcePostKey=:key and s.sourceItemKey='main'")
@@ -21,7 +23,7 @@ public interface ScholarshipRepository extends JpaRepository<Scholarship, Long> 
 			join ScholarshipVersion v on v.scholarshipId = s.id
 			where v.version = (select max(latest.version) from ScholarshipVersion latest
 			                   where latest.scholarshipId = s.id)
-			""")
+			""" + RECOMMENDATION_NOTICE_SCOPE)
 	List<AnalysisCandidate> findAnalysisCandidates();
 
 	@Lock(LockModeType.PESSIMISTIC_WRITE)

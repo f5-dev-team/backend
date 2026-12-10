@@ -14,6 +14,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
+import static com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipNoticeClassificationRepository.RECOMMENDATION_NOTICE_SCOPE;
+
 public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, AnalysisItem.Key> {
 	@Query("""
 			select i.exclusionReason as reason, count(i) as itemCount,
@@ -70,14 +72,16 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 	String LATEST_RECOMMENDATIONS = """
 			from AnalysisItem i
 			join ScholarshipVersion v on v.scholarshipId = i.scholarshipId
+			left join UserScholarshipStateEntity us
+			    on us.userId = :userId and us.scholarshipId = i.scholarshipId
 			where i.analysisId = :analysisId and i.exclusionReason is null and i.resultCompletedAt is not null
 			  and v.version = (select max(latest.version) from ScholarshipVersion latest
 			                   where latest.scholarshipId = i.scholarshipId)
 			  and (:eligibilityStatus is null or i.eligibilityStatus = :eligibilityStatus)
-			  and not exists (select 1 from UserScholarshipStateEntity us
-			                  where us.userId = :userId and us.scholarshipId = i.scholarshipId
-			                    and us.state = :hiddenState)
-			""";
+			  and not exists (select 1 from UserScholarshipStateEntity hidden
+			                  where hidden.userId = :userId and hidden.scholarshipId = i.scholarshipId
+			                    and hidden.state = :hiddenState)
+			""" + RECOMMENDATION_NOTICE_SCOPE;
 
 	@Query("select count(i) " + LATEST_RECOMMENDATIONS)
 	long countRecommendations(long analysisId, long userId, EligibilityStatus eligibilityStatus,
@@ -91,18 +95,7 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 			       i.eligibilityStatus as eligibilityStatus, i.applicationPeriodStatus as applicationPeriodStatus,
 			       i.applicationPeriodMessage as applicationPeriodMessage, i.reasons as reasons,
 			       i.unmetConditions as unmetConditions, i.unresolvedConditions as unresolvedConditions
-			from AnalysisItem i
-			join ScholarshipVersion v on v.scholarshipId = i.scholarshipId
-			left join UserScholarshipStateEntity us
-			    on us.userId = :userId and us.scholarshipId = i.scholarshipId
-			where i.analysisId = :analysisId and i.exclusionReason is null and i.resultCompletedAt is not null
-			  and v.version = (select max(latest.version) from ScholarshipVersion latest
-			                   where latest.scholarshipId = i.scholarshipId)
-			  and (:eligibilityStatus is null or i.eligibilityStatus = :eligibilityStatus)
-			  and not exists (select 1 from UserScholarshipStateEntity hidden
-			                  where hidden.userId = :userId and hidden.scholarshipId = i.scholarshipId
-			                    and hidden.state = :hiddenState)
-			""";
+			""" + LATEST_RECOMMENDATIONS;
 
 	@Query(RECOMMENDATION_PROJECTION + """
 			order by case when v.publishedDate is null then 1 else 0 end,
