@@ -18,6 +18,9 @@ import com.f5.scholarship_backend.domain.matching.enums.ConditionReason;
 import com.f5.scholarship_backend.domain.scholarship.entity.Scholarship;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipVersion;
+import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipNoticeClassification;
+import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipNoticeType;
+import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipNoticeClassificationRepository;
 import com.f5.scholarship_backend.domain.scholarship.entity.UserScholarshipStateEntity;
 import com.f5.scholarship_backend.domain.scholarship.enums.UserScholarshipState;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
@@ -41,6 +44,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.nullValue;
@@ -68,12 +72,13 @@ class AnalysisRecommendationApiIntegrationTest {
 	@Autowired private AnalysisItemRepository analysisItems;
 	@Autowired private UserScholarshipStateRepository states;
 	@Autowired private JsonMapper json;
+	@Autowired private ScholarshipNoticeClassificationRepository noticeClassifications;
 
 	@AfterEach
 	void cleanFixtures() {
 		for (String table : List.of("notifications", "user_scholarship_states", "analysis_evidence", "analysis_items",
 				"analyses", "scholarship_conditions", "version_documents", "scholarship_documents",
-				"scholarship_crawl_state", "scholarship_versions", "scholarships", "users")) {
+				"scholarship_crawl_state", "scholarship_notice_classifications", "scholarship_versions", "scholarships", "users")) {
 			jdbc.update("delete from " + table);
 		}
 	}
@@ -387,6 +392,100 @@ class AnalysisRecommendationApiIntegrationTest {
 						.value("getTopRecommendations"))
 				.andExpect(jsonPath("$.paths['/api/v1/analyses/{analysisId}/recommendations/top'].get.security[0].bearerAuth")
 						.isArray());
+	}
+
+
+	@Test
+	void appliesLatestClassificationToCandidatesRecommendationsAndTopWhilePreservingStoredResults() throws Exception {
+		User owner = createUser("classified-owner");
+		long analysisId = createCompletedAnalysis(owner);
+		long result = createScholarship("classified-result", "result", null, null, null);
+		long other = createScholarship("classified-other", "other", null, null, null);
+		long pending = createScholarship("classified-pending", "pending", null, null, null);
+		long unclassified = createScholarship("classified-legacy", "unclassified", null, null, null);
+		for (long id : List.of(result, other, pending, unclassified)) {
+			complete(analysisId, id, EligibilityStatus.NEEDS_REVIEW);
+		}
+		classify(result, 1, ScholarshipNoticeType.RECRUITMENT);
+		versions.saveAndFlush(newVersion(result, 2, "result released", null, null, null));
+		classify(result, 2, ScholarshipNoticeType.RESULT);
+		classify(other, 1, ScholarshipNoticeType.OTHER);
+		classify(pending, 1, ScholarshipNoticeType.REVIEW_PENDING);
+		classify(unclassified, 1, ScholarshipNoticeType.RESULT);
+		versions.saveAndFlush(newVersion(unclassified, 2, "needs classification", null, null, null));
+
+		assertThat(scholarships.findAnalysisCandidates()).extracting(ScholarshipRepository.AnalysisCandidate::getScholarshipId)
+				.containsExactlyInAnyOrder(pending, unclassified);
+		String authorization = bearer(owner);
+		for (String sort : List.of("LATEST", "DEADLINE_ASC")) {
+			mvc.perform(get(recommendationsUrl(analysisId)).header("Authorization", authorization)
+							.param("sort", sort).param("eligibilityStatus", "NEEDS_REVIEW").param("size", "1"))
+					.andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(2))
+					.andExpect(jsonPath("$.data.totalPages").value(2))
+					.andExpect(jsonPath("$.data.items[0].scholarshipId").value(Long.toString(unclassified)));
+		}
+		mvc.perform(get(topUrl(analysisId)).header("Authorization", authorization))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].scholarshipId",
+						contains(Long.toString(unclassified), Long.toString(pending))));
+		assertThat(analysisItems.findEvidenceTarget(analysisId, result).orElseThrow().getScholarshipVersion()).isEqualTo(1);
+		assertThat(analysisItems.count()).isEqualTo(4);
+	}
+
+	@Test
+	void listsOnlyTheLatestNoticesAndAppliesOwnersHiddenFilterBeforeCounting() throws Exception {
+		User owner = createUser("notices-owner");
+		User otherUser = createUser("notices-other");
+		LocalDate published = LocalDate.of(2026, 12, 11);
+		long undated = createScholarship("notices-undated", "undated", null, null, null);
+		long first = createScholarship("notices-first", "first", published, null, null);
+		long second = createScholarship("notices-second", "second", published, null, null);
+		long hidden = createScholarship("notices-hidden", "hidden", published.plusDays(1), null, null);
+		long replaced = createScholarship("notices-replaced", "replaced", published.plusDays(1), null, null);
+		for (long id : List.of(undated, first, second, hidden, replaced)) {
+			classify(id, 1, ScholarshipNoticeType.RESULT);
+		}
+		versions.saveAndFlush(newVersion(replaced, 2, "operational notice", published, null, null));
+		classify(replaced, 2, ScholarshipNoticeType.OTHER);
+		states.saveAndFlush(new UserScholarshipStateEntity(owner.getId(), hidden, UserScholarshipState.HIDDEN, NOW));
+		states.saveAndFlush(new UserScholarshipStateEntity(otherUser.getId(), second, UserScholarshipState.HIDDEN, NOW));
+
+		String url = "/api/v1/scholarship-notices";
+		String auth = bearer(owner);
+		mvc.perform(get(url).header("Authorization", auth).param("noticeType", "RESULT").param("size", "2"))
+				.andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+				.andExpect(jsonPath("$.data.totalElements").value(3)).andExpect(jsonPath("$.data.totalPages").value(2))
+				.andExpect(jsonPath("$.data.items[*].scholarshipId", contains(Long.toString(second), Long.toString(first))))
+				.andExpect(jsonPath("$.data.items[0].noticeType").value("RESULT"))
+				.andExpect(jsonPath("$.data.items[0].publishedDate").value(published.toString()))
+				.andExpect(jsonPath("$.meta.requestId").isString());
+		mvc.perform(get(url).header("Authorization", auth).param("noticeType", "RESULT").param("size", "2").param("page", "1"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].scholarshipId").value(Long.toString(undated)))
+				.andExpect(jsonPath("$.data.items[0].publishedDate").value(nullValue()));
+		mvc.perform(get(url).header("Authorization", auth).param("noticeType", "OTHER"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+				.andExpect(jsonPath("$.data.items[0].scholarshipId").value(Long.toString(replaced)))
+				.andExpect(jsonPath("$.data.items[0].title").value("operational notice"))
+				.andExpect(jsonPath("$.data.items[0].sourceUrl").value("https://example.test/" + replaced + "/2"))
+				.andExpect(jsonPath("$.data.items[0].scholarshipVersion").value(2));
+		mvc.perform(get(url).header("Authorization", auth).param("noticeType", "OTHER")
+						.param("page", Integer.toString(Integer.MAX_VALUE)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+		mvc.perform(get(url).param("noticeType", "OTHER")).andExpect(status().isUnauthorized());
+		for (String[] invalid : new String[][] {{"noticeType", "REVIEW_PENDING"}, {"noticeType", "UNKNOWN"},
+				{"page", "-1"}, {"size", "101"}}) {
+			var request = get(url).header("Authorization", auth);
+			if (!invalid[0].equals("noticeType")) {
+				request.param("noticeType", "OTHER");
+			}
+			mvc.perform(request.param(invalid[0], invalid[1])).andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+		}
+	}
+
+	private void classify(long id, int version, ScholarshipNoticeType type) {
+		var source = versions.findById(new ScholarshipVersion.Key(id, version)).orElseThrow();
+		noticeClassifications.saveAndFlush(new ScholarshipNoticeClassification(source, type,
+				ScholarshipNoticeClassification.Source.REVIEWED, "OPERATOR_REVIEW", NOW));
 	}
 
 	private User createUser(String suffix) {
