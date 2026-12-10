@@ -16,7 +16,7 @@ class ScholarshipNoticeBackfillTest {
 		assertThatThrownBy(() -> ScholarshipNoticeBackfill.readDecisions(List.of(header, "94,2,RESULT", "94,3,OTHER")))
 				.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("row 3");
 		assertThatThrownBy(() -> ScholarshipNoticeBackfill.readDecisions(
-				List.of("scholarshipId,version,currentNoticeType,proposedNoticeType,classificationReason")))
+				List.of("scholarshipId,version,currentNoticeType,proposedNoticeType,classificationReason,title,sourceUrl,evidenceText")))
 				.isInstanceOf(IllegalArgumentException.class).hasMessageContaining("header");
 	}
 }

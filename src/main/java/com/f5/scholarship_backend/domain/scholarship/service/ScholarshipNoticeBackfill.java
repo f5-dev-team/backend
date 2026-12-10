@@ -64,7 +64,7 @@ public class ScholarshipNoticeBackfill implements ApplicationRunner {
 	private void writeReport(Path output) throws IOException {
 		var counts = new EnumMap<ScholarshipNoticeType, Integer>(ScholarshipNoticeType.class);
 		try (var writer = Files.newBufferedWriter(output, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-			writer.write("scholarshipId,version,currentNoticeType,proposedNoticeType,classificationReason");
+			writer.write("scholarshipId,version,currentNoticeType,proposedNoticeType,classificationReason,title,sourceUrl,evidenceText");
 			writer.newLine();
 			for (var version : versions.findLatestForNoticeClassification()) {
 				if (version.getTitle().stripLeading().startsWith("[테스트]")) {
@@ -74,13 +74,24 @@ public class ScholarshipNoticeBackfill implements ApplicationRunner {
 				String currentType = classifications.findById(
 						new ScholarshipVersion.Key(version.getScholarshipId(), version.getVersion()))
 						.map(value -> value.getNoticeType().name()).orElse("");
-				writer.write("%d,%d,%s,%s,%s".formatted(version.getScholarshipId(), version.getVersion(),
-						currentType, decision.type(), decision.reason()));
+				writer.write("%d,%d,%s,%s,%s,%s,%s,%s".formatted(version.getScholarshipId(), version.getVersion(),
+						currentType, decision.type(), decision.reason(), csvCell(version.getTitle()),
+						csvCell(version.getSourceUrl()), csvCell(decision.evidence())));
 				writer.newLine();
 				counts.merge(decision.type(), 1, Integer::sum);
 			}
 		}
 		log.info("Notice classification candidates: {}", counts);
+	}
+
+	private static String csvCell(String value) {
+		String cell = value == null ? "" : value;
+		String trimmed = cell.stripLeading();
+		if (!trimmed.isEmpty() && "=+-@".indexOf(trimmed.charAt(0)) >= 0) {
+			// Prevent notice text from being interpreted as a spreadsheet formula.
+			cell = "'" + cell;
+		}
+		return "\"" + cell.replace("\"", "\"\"") + "\"";
 	}
 
 	private void apply(Path input) throws IOException {

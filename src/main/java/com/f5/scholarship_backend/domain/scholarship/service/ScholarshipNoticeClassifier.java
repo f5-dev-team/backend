@@ -31,6 +31,7 @@ public class ScholarshipNoticeClassifier {
 			+ ".{0,55}(?:발표|공지|공개|게시|안내|(?:아래|붙임|첨부).{0,14}(?:같|확인)|확인)");
 	private static final Pattern FUTURE = Pattern.compile("추후|예정|발표\\s*일(?:정|시|자)?(?:\\s*[:：]|$)"
 			+ "|(?:발표|공지|공개|게시)\\s*[:：]\\s*\\d|(?:발표|공지|공개|게시)(?:\\s*를)?\\s*(?:할|하겠|됩니다)");
+	private static final Pattern CLAUSE_BOUNDARY = Pattern.compile("(?<=[.!?。！？])\\s+|[,，]\\s+");
 	private static final Pattern SCHEDULE = Pattern.compile("^(?:추후\\s*일정|향후\\s*일정|(?:결과|합격자)\\s*발표\\s*일정)");
 	private static final Pattern FOLLOW_UP = Pattern.compile(
 			"(?:이미\\s*)?선발(?:된|되신|된\\s*)\\s*(?:학생|장학생)|합격자(?:에\\s*한해|만|\\s*(?:제출|서류|등록))"
@@ -50,9 +51,10 @@ public class ScholarshipNoticeClassifier {
 		boolean programInTitle = TARGET.matcher(normalizedTitle).find();
 		boolean resultTitle = RESULT_TITLE.matcher(normalizedTitle).find() && !FUTURE.matcher(normalizedTitle).find();
 		boolean operationalTitle = OPERATION.matcher(normalizedTitle).find();
-		boolean actualResult = false;
-		boolean operational = false;
-		boolean possibleApplication = false;
+		boolean misleadingTitle = resultTitle || operationalTitle;
+		String resultEvidence = "";
+		String operationalEvidence = operationalTitle ? normalizedTitle : "";
+		String pendingEvidence = "";
 		boolean scheduled = false;
 		var section = new ApplicationSection(false, false);
 		for (int index = 0; index < blocks.size(); index++) {
@@ -71,43 +73,68 @@ public class ScholarshipNoticeClassifier {
 				section.record(kind, value);
 				continue;
 			}
-			boolean newIntake = INTAKE.matcher(block).find() && !FUTURE.matcher(block).find()
-					&& !SCHEDULE.matcher(block).find();
+			String intakeClause = presentClause(block, INTAKE);
+			boolean newIntake = !intakeClause.isEmpty();
 			boolean followUp = FOLLOW_UP.matcher(block).find() || OPERATION.matcher(block).find();
-			boolean result = RESULT_BODY.matcher(block).find() && !FUTURE.matcher(block).find()
-					&& !SCHEDULE.matcher(block).find();
+			String resultClause = presentClause(block, RESULT_BODY);
+			boolean result = !resultClause.isEmpty();
 			boolean resultsHeading = !result && resultTitle && index < 3 && block.length() < 100
 					&& RESULT_TITLE.matcher(block).find() && !FUTURE.matcher(block).find()
 					&& !SCHEDULE.matcher(block).find() && blocks.size() > index + 1
 					&& RESULT_ATTACHMENT.matcher(blocks.get(index + 1)).find();
 			if (isBoundary(block)) {
-				if (section.verified(programInTitle, resultTitle || operationalTitle)) {
-					return new Decision(RECRUITMENT, "NEW_APPLICATION");
+				if (section.verified(programInTitle, misleadingTitle)) {
+					return new Decision(RECRUITMENT, "NEW_APPLICATION", section.evidence());
 				}
-				possibleApplication |= section.unresolved();
+				if (pendingEvidence.isEmpty() && section.unresolved(misleadingTitle)) {
+					pendingEvidence = section.evidence();
+				}
 				if (SCHEDULE.matcher(block).find()) {
 					scheduled = true;
 				} else if (newIntake || followUp) {
 					scheduled = false;
 				}
-				section = new ApplicationSection(newIntake && !followUp, scheduled || followUp || result || resultsHeading);
+				section = new ApplicationSection(newIntake && !followUp,
+						scheduled || followUp || (!newIntake && (result || resultsHeading)));
+				section.intakeEvidence = intakeClause;
 			}
-			actualResult |= !scheduled && (result || resultsHeading);
-			operational |= followUp;
+			if (resultEvidence.isEmpty() && !scheduled && (result || resultsHeading)) {
+				resultEvidence = result ? resultClause : block + " / " + blocks.get(index + 1);
+			}
+			if (followUp) {
+				operationalEvidence = block;
+			}
 		}
-		if (section.verified(programInTitle, resultTitle || operationalTitle)) {
-			return new Decision(RECRUITMENT, "NEW_APPLICATION");
+		if (section.verified(programInTitle, misleadingTitle)) {
+			return new Decision(RECRUITMENT, "NEW_APPLICATION", section.evidence());
 		}
-		if (possibleApplication || section.unresolved()) {
-			return new Decision(REVIEW_PENDING, "UNCLEAR_SCOPE");
+		if (pendingEvidence.isEmpty() && section.unresolved(misleadingTitle)) {
+			pendingEvidence = section.evidence();
 		}
-		if (actualResult) {
-			return new Decision(RESULT, "SELECTION_RESULT");
+		if (!pendingEvidence.isEmpty()) {
+			return new Decision(REVIEW_PENDING, "UNCLEAR_SCOPE", pendingEvidence);
 		}
-		if (operational) {
-			return new Decision(OTHER, "OPERATION_NOTICE");
+		if (!resultEvidence.isEmpty()) {
+			return new Decision(RESULT, "SELECTION_RESULT", resultEvidence);
 		}
-		return new Decision(REVIEW_PENDING, "UNCLEAR_SCOPE");
+		if (!operationalEvidence.isEmpty()) {
+			return new Decision(OTHER, "OPERATION_NOTICE", operationalEvidence);
+		}
+		return new Decision(REVIEW_PENDING, "UNCLEAR_SCOPE", blocks.stream()
+				.filter(ScholarshipNoticeClassifier::isBoundary).findFirst()
+				.orElse(blocks.isEmpty() ? "" : blocks.get(0)));
+	}
+
+	private static String presentClause(String block, Pattern signal) {
+		if (!signal.matcher(block).find() || SCHEDULE.matcher(block).find()) {
+			return "";
+		}
+		for (String clause : CLAUSE_BOUNDARY.split(block)) {
+			if (signal.matcher(clause).find() && !FUTURE.matcher(clause).find()) {
+				return clause;
+			}
+		}
+		return "";
 	}
 
 	private static boolean isBoundary(String block) {
@@ -154,7 +181,7 @@ public class ScholarshipNoticeClassifier {
 		return text == null ? "" : WHITESPACE.matcher(text).replaceAll(" ").strip();
 	}
 
-	public record Decision(ScholarshipNoticeType type, String reason) { }
+	public record Decision(ScholarshipNoticeType type, String reason, String evidence) { }
 
 	private static final class ApplicationSection {
 		private final boolean explicitIntake;
@@ -162,6 +189,8 @@ public class ScholarshipNoticeClassifier {
 		private boolean target;
 		private boolean period;
 		private boolean method;
+		private String intakeEvidence = "";
+		private final List<String> fieldEvidence = new ArrayList<>();
 
 		private ApplicationSection(boolean explicitIntake, boolean restricted) {
 			this.explicitIntake = explicitIntake;
@@ -173,6 +202,7 @@ public class ScholarshipNoticeClassifier {
 				return;
 			}
 			restricted |= FOLLOW_UP.matcher(value).find();
+			fieldEvidence.add(kind + ": " + value);
 			switch (kind) {
 				case "대상", "자격" -> target = true;
 				case "기간" -> period = true;
@@ -182,12 +212,18 @@ public class ScholarshipNoticeClassifier {
 		}
 
 		private boolean verified(boolean programInTitle, boolean misleadingTitle) {
-			return !restricted && method && (target && (programInTitle || explicitIntake)
-					|| period && (explicitIntake || programInTitle && !misleadingTitle));
+			return !restricted && method && (target || period)
+					&& (explicitIntake || programInTitle && !misleadingTitle);
 		}
 
-		private boolean unresolved() {
-			return !restricted && (explicitIntake || method);
+		private boolean unresolved(boolean misleadingTitle) {
+			return !restricted && (explicitIntake || method && !misleadingTitle);
+		}
+
+		private String evidence() {
+			String fields = String.join(" / ", fieldEvidence);
+			return intakeEvidence.isEmpty() || fields.isEmpty()
+					? intakeEvidence + fields : intakeEvidence + " / " + fields;
 		}
 	}
 }

@@ -49,6 +49,20 @@ class ScholarshipNoticeClassifierTest {
 				Arguments.of("계절학기 성적 포함 신청", "<p>기존 신청자 중 성적 합산이 필요한 경우에만 해당합니다.</p>"
 						+ "<p>신청방법: 담당자 이메일</p>", OTHER),
 				Arguments.of("교내 공모전 공고", "<p>공모전 개최를 안내합니다.</p><p>신청방법: 학교 포털</p>", OTHER),
+				Arguments.of("장학생 선발 결과와 추가 모집",
+						"<p>장학생 선발 결과를 안내합니다. 추가 모집을 시작합니다.</p>"
+								+ "<p>지원대상: 모든 재학생</p><p>지원방법: 학교 포털</p>", RECRUITMENT),
+				Arguments.of("장학생 선발 결과",
+						"<p>장학생 선발 결과를 공지하며, 오리엔테이션은 추후 진행할 예정입니다.</p>", RESULT),
+				Arguments.of("장학생 선발 결과",
+						"<p>장학생 선발 결과는 추후 발표할 예정입니다. 제출 자료는 아래에서 확인합니다.</p>",
+						REVIEW_PENDING),
+				Arguments.of("장학금 지급 안내",
+						"<p>신청대상: 재학생</p><p>신청방법: 학교 포털에서 제출</p>", OTHER),
+				Arguments.of("장학금 지급 안내", "<p>자세한 내용은 첨부를 확인하세요.</p>", OTHER),
+				Arguments.of("장학생 선발 결과와 추가 모집",
+						"<p>장학생 선발 결과를 안내합니다. 선발자 등록 문의는 아래를 참고하세요.</p>"
+								+ "<p>신청대상: 선발된 학생</p><p>신청방법: 학교 포털</p>", RESULT),
 				Arguments.of("장학생 선발 결과", null, REVIEW_PENDING));
 	}
 }

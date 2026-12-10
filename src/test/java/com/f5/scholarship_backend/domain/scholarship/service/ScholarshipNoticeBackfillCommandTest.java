@@ -41,7 +41,7 @@ class ScholarshipNoticeBackfillCommandTest {
 			long testId = scholarships.save(new Scholarship("notice-backfill-fixture", now)).getId();
 			versions.saveAll(List.of(
 					new ScholarshipVersion(id, 1, "이전 공고", "https://example.test/notice", null, null, now),
-					new ScholarshipVersion(id, 2, "장학생 선발 결과", "https://example.test/notice",
+					new ScholarshipVersion(id, 2, "장학생 선발 결과, \"최종\"", "https://example.test/notice",
 							"<p>장학생 선발 결과를 안내합니다.</p>", null, now),
 					new ScholarshipVersion(testId, 1, "[테스트] 장학생 선발 결과", "https://example.test/fixture",
 							"<p>장학생 선발 결과를 안내합니다.</p>", null, now)));
@@ -49,7 +49,8 @@ class ScholarshipNoticeBackfillCommandTest {
 			Path reviewReport = directory.resolve("candidates.csv");
 			runner.run(new DefaultApplicationArguments("--notice-classification-output=" + reviewReport));
 			assertThat(Files.readAllLines(reviewReport)).hasSize(2).last()
-					.isEqualTo(id + ",2,,RESULT,SELECTION_RESULT");
+					.isEqualTo(id + ",2,,RESULT,SELECTION_RESULT,\"장학생 선발 결과, \"\"최종\"\"\","
+							+ "\"https://example.test/notice\",\"장학생 선발 결과를 안내합니다.\"");
 			assertThat(classifications.count()).isZero();
 
 			Path reviewed = directory.resolve("reviewed.csv");
