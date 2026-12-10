@@ -17,6 +17,14 @@ public interface ScholarshipVersionRepository extends JpaRepository<ScholarshipV
 	}
 	Optional<ScholarshipVersion> findFirstByScholarshipIdOrderByVersionDesc(Long scholarshipId);
 	@Query("""
+			select v from ScholarshipVersion v
+			where v.version = (select max(latest.version) from ScholarshipVersion latest
+			                   where latest.scholarshipId = v.scholarshipId)
+			order by v.scholarshipId
+			""")
+	List<ScholarshipVersion> findLatestForNoticeClassification();
+
+	@Query("""
 			select v.scholarshipId from ScholarshipVersion v
 			where v.applicationEndAt > :now and v.applicationEndAt <= :cutoff
 			    and (v.applicationStartAt is null or v.applicationStartAt <= :now)

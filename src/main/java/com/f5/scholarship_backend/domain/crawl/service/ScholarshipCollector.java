@@ -15,6 +15,7 @@ import com.f5.scholarship_backend.domain.crawl.repository.CrawlStateRepository;
 import com.f5.scholarship_backend.domain.notification.service.NotificationGenerationService;
 import com.f5.scholarship_backend.domain.scholarship.entity.*;
 import com.f5.scholarship_backend.domain.scholarship.repository.*;
+import com.f5.scholarship_backend.domain.scholarship.service.ScholarshipNoticeClassificationService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
@@ -30,13 +31,15 @@ public class ScholarshipCollector {
 	private final Clock clock;
 	private final DocumentLinker documents;
 	private final NotificationGenerationService notifications;
+	private final ScholarshipNoticeClassificationService noticeClassifications;
 
 	public ScholarshipCollector(ScholarshipRepository scholarships, ScholarshipVersionRepository versions,
 			CrawlStateRepository states, LeaseManager leases, JsonMapper json, Clock clock, DocumentLinker documents,
-			NotificationGenerationService notifications) {
+			NotificationGenerationService notifications, ScholarshipNoticeClassificationService noticeClassifications) {
 		this.scholarships = scholarships; this.versions = versions; this.states = states;
 		this.leases = leases; this.json = json; this.clock = clock; this.documents = documents;
 		this.notifications = notifications;
+		this.noticeClassifications = noticeClassifications;
 	}
 
 	/** 원문 지문과 외부 정정 여부를 확인하고 식별 행·버전·후보를 함께 저장한다. */
@@ -85,8 +88,9 @@ public class ScholarshipCollector {
 			return "HELD";
 		}
 		int version = latest == null ? 1 : Math.addExact(latest.getVersion(), 1);
-		var savedVersion = versions.save(new ScholarshipVersion(scholarship.getId(), version, post.title(),
+		var savedVersion = versions.saveAndFlush(new ScholarshipVersion(scholarship.getId(), version, post.title(),
 				post.sourceUrl().toString(), post.bodyHtml(), null, post.publishedDate(), clock.instant()));
+		noticeClassifications.recordNewVersion(savedVersion);
 		var attachmentDocuments = documents.link(scholarship.getId(), version, files);
 		var sourceAttachments = post.attachments().stream().map(attachment ->
 				new SourceAttachment(attachment.name(), attachment.url(), attachmentDocuments.get(attachment))).toList();

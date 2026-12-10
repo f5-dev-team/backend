@@ -44,9 +44,11 @@ public class AdminScholarshipService {
 	private final JsonMapper json;
 	private final Clock clock;
 	private final ScholarshipDetailService details;
+	private final ScholarshipNoticeClassificationService noticeClassifications;
 
 	public AdminScholarshipService(ScholarshipRepository scholarships, ScholarshipVersionRepository versions,
-			ScholarshipConditionRepository conditions, VersionDocumentRepository documents, JsonMapper json, Clock clock, ScholarshipDetailService details) {
+			ScholarshipConditionRepository conditions, VersionDocumentRepository documents, JsonMapper json, Clock clock,
+			ScholarshipDetailService details, ScholarshipNoticeClassificationService noticeClassifications) {
 		this.scholarships = scholarships;
 		this.versions = versions;
 		this.conditions = conditions;
@@ -54,6 +56,7 @@ public class AdminScholarshipService {
 		this.json = json;
 		this.clock = clock;
 		this.details = details;
+		this.noticeClassifications = noticeClassifications;
 	}
 
 	public AdminScholarshipListResponse findList(int page, int size, String keyword, String processingStatus) {
@@ -124,8 +127,9 @@ public class AdminScholarshipService {
 		}
 
 		Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-		versions.saveAndFlush(current.revised(nextVersion, editor, now, title, organization, description,
+		var savedVersion = versions.saveAndFlush(current.revised(nextVersion, editor, now, title, organization, description,
 				start, end, period, complete));
+		noticeClassifications.recordNewVersion(savedVersion);
 		conditions.saveAll(sameRequirements
 				? previous.stream().map(condition -> condition.copyTo(nextVersion)).toList()
 				: revised);
