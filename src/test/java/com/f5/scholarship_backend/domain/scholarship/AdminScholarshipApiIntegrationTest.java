@@ -17,9 +17,14 @@ import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepo
 import com.f5.scholarship_backend.domain.document.storage.OriginalDocumentAccess;
 import com.f5.scholarship_backend.domain.scholarship.entity.Scholarship;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
+import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipNoticeType;
+import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipNoticeClassification.Source;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipVersion;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipConditionRepository;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipRepository;
+import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipNoticeClassificationRepository;
+import com.f5.scholarship_backend.domain.scholarship.service.ScholarshipNoticeClassificationService;
+import com.f5.scholarship_backend.domain.scholarship.service.ScholarshipNoticeClassificationService.ApplyResult;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipVersionRepository;
 import com.f5.scholarship_backend.domain.user.entity.User;
 import com.f5.scholarship_backend.domain.user.enums.UserRole;
@@ -64,12 +69,14 @@ class AdminScholarshipApiIntegrationTest {
 	@Autowired private ScholarshipCollector collector;
 	@Autowired private CrawlStateRepository crawlState;
 	@Autowired private LeaseManager leases;
+	@Autowired private ScholarshipNoticeClassificationRepository noticeClassifications;
+	@Autowired private ScholarshipNoticeClassificationService noticeClassificationService;
 	@MockitoBean private OriginalDocumentAccess access;
 
 	@AfterEach
 	void cleanFixtures() {
 		for (String table : List.of("scholarship_conditions", "version_documents", "scholarship_documents",
-				"scholarship_versions", "scholarship_crawl_state", "scholarships", "users")) {
+				"scholarship_notice_classifications", "scholarship_versions", "scholarship_crawl_state", "scholarships", "users")) {
 			jdbc.update("delete from " + table);
 		}
 	}
@@ -368,11 +375,27 @@ class AdminScholarshipApiIntegrationTest {
 		assertThat(owner).isNotNull();
 		try {
 			var url = URI.create("https://example.test/notice/edited");
-			var first = new CrawledPost("edited", url, "기존 공고", "<p>원문</p>", null, List.of());
+			var first = new CrawledPost("edited", url, "기존 공고", "<p>장학생 선발 결과를 안내합니다.</p>", null, List.of());
 			assertThat(collector.collect(first, owner)).isEqualTo("COLLECTED");
 			long id = jdbc.queryForObject("select scholarship_id from scholarships where source_post_key = 'edited'", Long.class);
+			var firstKey = new ScholarshipVersion.Key(id, 1);
+			assertThat(noticeClassifications.findById(firstKey).orElseThrow().getNoticeType())
+					.isEqualTo(ScholarshipNoticeType.RESULT);
+			assertThat(noticeClassificationService.applyReviewed(id, 1, ScholarshipNoticeType.OTHER))
+					.isEqualTo(ApplyResult.APPLIED);
+			assertThat(noticeClassificationService.applyReviewed(id, 1, ScholarshipNoticeType.OTHER))
+					.isEqualTo(ApplyResult.UNCHANGED);
 			update(id, "Bearer " + tokens.createAccessToken(editor.getId().toString(), UserRole.ADMIN),
 					"{\"version\":1,\"title\":\"관리자 수정본\"}").andExpect(status().isOk());
+			assertThat(noticeClassificationService.applyReviewed(id, 1, ScholarshipNoticeType.RECRUITMENT))
+					.isEqualTo(ApplyResult.SKIPPED);
+			assertThat(noticeClassifications.findById(firstKey).orElseThrow().getNoticeType())
+					.isEqualTo(ScholarshipNoticeType.OTHER);
+			assertThat(noticeClassifications.findById(new ScholarshipVersion.Key(id, 2)).orElseThrow())
+					.satisfies(classification -> {
+						assertThat(classification.getNoticeType()).isEqualTo(ScholarshipNoticeType.RESULT);
+						assertThat(classification.getSource()).isEqualTo(Source.RULE);
+					});
 			assertThat(collector.collect(first, owner)).isEqualTo("SKIPPED");
 			var changed = new CrawledPost("edited", url, "바뀐 원문", "<p>변경 본문</p>", null, List.of());
 			assertThat(collector.collect(changed, owner)).isEqualTo("HELD");
