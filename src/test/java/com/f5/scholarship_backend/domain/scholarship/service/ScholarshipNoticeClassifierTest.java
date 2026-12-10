@@ -84,6 +84,14 @@ class ScholarshipNoticeClassifierTest {
 				Arguments.of("신입생, 편입생 장학금 신청 안내",
 						"<p>신청방법: 한국장학재단 홈페이지 신청</p>"
 								+ "<p>신청기간: 1학기(5월), 2학기(11월)에 각각 신청 가능</p>", OTHER),
+				Arguments.of("장학 공고",
+						"<p>장학생 선발 결과를 발표합니다(첨부 안내 참고).</p>", RESULT),
+				Arguments.of("장학 공고",
+						"<p>장학생 선발 결과는 붙임 명단에서 확인할 수 있습니다(첨부 안내 참고).</p>", RESULT),
+				Arguments.of("장학생 선발 결과",
+						"<p>장학생 선발 결과는 이전 공고를 확인해 주세요.</p>", REVIEW_PENDING),
+				Arguments.of("장학 공고",
+						"<p>장학생 선발 결과 발표 예정입니다(첨부 안내 참고).</p>", REVIEW_PENDING),
 				Arguments.of("장학생 선발 결과", null, REVIEW_PENDING));
 	}
 }

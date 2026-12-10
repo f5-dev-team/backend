@@ -39,6 +39,10 @@ public class ScholarshipNoticeClassifier {
 	private static final Pattern CLAUSE_BOUNDARY = Pattern.compile("(?<=[.!?。！？])\\s+|[,，]\\s+");
 	private static final Pattern REFERENCE = Pattern.compile(
 			"(?:안내|공고)[\"'’”」』]?\\s*(?:글\\s*)?(?:참고|참조)|(?:세부사항|자세한\\s*내용).{0,100}[\"'’”」』]\\s*(?:참고|참조)");
+	private static final Pattern RESULT_NOTICE_REFERENCE = Pattern.compile(RESULT_SUBJECT
+			+ "(?:\\s*(?:및|와|과)\\s*[^()\\[\\]\"'’”]{1,30}?)?\\s*"
+			+ "(?:(?:안내|공고)[\"'’”」』]?\\s*(?:글\\s*)?|(?:는|은)?\\s*(?:기존|이전|별도)\\s*(?:안내|공고)(?:를|을)?\\s*)"
+			+ "(?:참고|참조|확인)");
 	private static final Pattern DATED_WINDOW = Pattern.compile(
 			"\\d{1,2}\\s*월\\s*\\d{1,2}\\s*일|\\d{1,2}\\s*[./-]\\s*\\d{1,2}(?!\\d)");
 	private static final Pattern SCHEDULE = Pattern.compile("^(?:추후\\s*일정|향후\\s*일정|(?:결과|합격자)\\s*발표\\s*일정)");
@@ -90,14 +94,14 @@ public class ScholarshipNoticeClassifier {
 				}
 				continue;
 			}
-			String intakeClause = presentClause(block, INTAKE);
+			String intakeClause = presentClause(block, INTAKE, REFERENCE);
 			boolean newIntake = !intakeClause.isEmpty();
 			boolean followUp = FOLLOW_UP.matcher(block).find() || OPERATION.matcher(block).find();
-			String resultClause = presentClause(block, RESULT_BODY);
+			String resultClause = presentClause(block, RESULT_BODY, RESULT_NOTICE_REFERENCE);
 			boolean result = !resultClause.isEmpty();
 			boolean resultsHeading = !result && resultTitle && index < 3 && block.length() < 100
 					&& RESULT_TITLE.matcher(block).find() && !FUTURE.matcher(block).find()
-					&& !REFERENCE.matcher(block).find()
+					&& !RESULT_NOTICE_REFERENCE.matcher(block).find()
 					&& !SCHEDULE.matcher(block).find() && blocks.size() > index + 1
 					&& RESULT_ATTACHMENT.matcher(blocks.get(index + 1)).find();
 			if (isBoundary(block)) {
@@ -143,13 +147,13 @@ public class ScholarshipNoticeClassifier {
 				.orElse(blocks.isEmpty() ? "" : blocks.get(0)));
 	}
 
-	private static String presentClause(String block, Pattern signal) {
+	private static String presentClause(String block, Pattern signal, Pattern reference) {
 		if (!signal.matcher(block).find() || SCHEDULE.matcher(block).find()) {
 			return "";
 		}
 		for (String clause : CLAUSE_BOUNDARY.split(block)) {
 			if (signal.matcher(clause).find() && !FUTURE.matcher(clause).find()
-					&& !REFERENCE.matcher(clause).find()) {
+					&& !reference.matcher(clause).find()) {
 				return clause;
 			}
 		}
