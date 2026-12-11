@@ -16,11 +16,28 @@ record IncomeRule(int year, int semester, IncomeScale scale, String operator, Se
 	private static final String BRACKET = "(?:10|[1-9]|[가나다라마])";
 	private static final String SEPARATOR = "\\s*(?:[,，·ㆍ/]\\s*|(?:또는|혹은)\\s+)";
 	private static final Pattern SEPARATORS = Pattern.compile("(?U)" + SEPARATOR);
-	private static final Pattern INCOME_TARGET = Pattern.compile(
-			"(?U)\\s*(?<year>[1-9][0-9]{3})\\s*년(?:도)?\\s*(?<semester>[12])\\s*학기\\s*"
-			+ "(?:(?:학자금\\s*지원\\s*구간|소득\\s*(?:구간|분위)|지원\\s*구간)\\s*[:：]?\\s*)?"
+	private static final String YEAR = "[1-9][0-9]{3}";
+	private static final String TERM_SEPARATOR = "\\s*(?:년(?:도)?|[-–])\\s*";
+	private static final String TERM = "(?<year>" + YEAR + ")" + TERM_SEPARATOR + "(?<semester>[12])\\s*학기";
+	private static final String ENROLLMENT_SCOPE =
+			"(?:" + YEAR + TERM_SEPARATOR + "[12]\\s*학기\\s*재학생\\s*으로서\\s*)?";
+	private static final String INCOME_CRITERION =
+			"(?:한국\\s*장학\\s*재단\\s*)?"
+			+ "(?:(?:학자금\\s*지원\\s*(?:구간|소득\\s*구간)|소득\\s*(?:구간|분위)|지원\\s*구간)"
+			+ "\\s*(?:[:：]|이)?\\s*)?"
 			+ "(?<values>" + BRACKET + "(?:" + SEPARATOR + BRACKET + ")*)\\s*(?<unit>구간|분위|그룹)"
-			+ "\\s*(?<relation>이상|이하|이내)?\\s*(?:해당자)?\\s*[.。]?\\s*");
+			+ "(?:\\s*(?<relation>이상|이하|이내|까지)"
+			+ "\\s*(?:해당자|승인자|(?:인|의)\\s*(?:대학생|학생|자)|(?:지원|선발)\\s*가능(?:자)?)?"
+			+ "|\\s*(?:해당자)?)";
+
+	// Only accept a complete income clause. Finding a threshold inside an arbitrary sentence
+	// could drop exceptions, alternatives, or a second condition.
+	private static final Pattern TERM_BEFORE_CRITERION = Pattern.compile(
+			"(?U)\\s*" + ENROLLMENT_SCOPE + "(?<open>\\()?\\s*" + TERM
+			+ "\\s*(?:기준)?\\s*(?<close>\\))?\\s*" + INCOME_CRITERION + "\\s*[.。]?\\s*");
+	private static final Pattern TERM_AFTER_CRITERION = Pattern.compile(
+			"(?U)\\s*" + INCOME_CRITERION + "\\s*(?<open>\\()?\\s*" + TERM
+			+ "\\s*기준\\s*(?<close>\\))?\\s*[.。]?\\s*");
 	private static final Pattern SPECIAL_TARGET = Pattern.compile(
 			"(?U)\\s*(?:(?:지원\\s*)?대상\\s*[:：]\\s*)?"
 			+ "(?:(?<basic>(?:국민\\s*)?기초\\s*생활(?:\\s*보장)?\\s*수급(?:자)?)"
@@ -30,8 +47,14 @@ record IncomeRule(int year, int semester, IncomeScale scale, String operator, Se
 		if (quote == null) {
 			return Optional.empty();
 		}
-		var target = INCOME_TARGET.matcher(quote);
+		var target = TERM_BEFORE_CRITERION.matcher(quote);
 		if (!target.matches()) {
+			target = TERM_AFTER_CRITERION.matcher(quote);
+			if (!target.matches()) {
+				return Optional.empty();
+			}
+		}
+		if ((target.group("open") == null) != (target.group("close") == null)) {
 			return Optional.empty();
 		}
 		int year = Integer.parseInt(target.group("year"));

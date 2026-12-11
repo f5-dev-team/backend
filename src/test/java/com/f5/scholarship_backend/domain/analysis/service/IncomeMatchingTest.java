@@ -26,6 +26,21 @@ class IncomeMatchingTest {
 	@ParameterizedTest
 	@CsvSource(delimiter = '|', textBlock = """
 			2026 | 2 | TEN_BRACKETS | 4 | CALCULATED | LTE | 4 | 2026년 2학기 학자금 지원구간 4구간 이하 | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 8 | (2026-2학기 기준) 한국장학재단 소득분위 8분위 이내 | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 9 | CALCULATED | LTE | 8 | (2026-2학기 기준) 한국장학재단 소득분위 8분위 이내 | INELIGIBLE | CONDITION_NOT_MET
+			2026 | 2 | TEN_BRACKETS | 8 | CALCULATED | LTE | 8 | (2026-2학기 기준) 한국장학재단 소득분위 8분위 이내 | ELIGIBLE |
+			2026 | 1 | TEN_BRACKETS | 3 | CALCULATED | LTE | 8 | (2026-2학기 기준) 한국장학재단 소득분위 8분위 이내 | NEEDS_REVIEW | UNSUPPORTED_RULE
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 6 | 한국장학재단 소득분위 6분위 이내 승인자 (2026-2학기 기준) | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 4 | 2027-1학기 재학생으로서 2026-2학기 한국장학재단 소득분위 4분위 이내 | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 8 | 2026년 2학기 학자금 지원 소득구간 8구간 이내 | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 9 | 2026-2학기 학자금지원구간이9구간이하인대학생 | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 9 | CALCULATED | LTE | 9 | 2026-2학기 학자금지원구간 9구간까지 선발 가능 | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 9 | 학자금지원구간 9구간까지 선발 가능 | NEEDS_REVIEW | UNSUPPORTED_RULE
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 9 | 학자금지원구간이9구간이하인대학생 | NEEDS_REVIEW | UNSUPPORTED_RULE
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 8 | 2026-1학기 또는 2026-2학기 소득분위 8분위 이내 | NEEDS_REVIEW | UNSUPPORTED_RULE
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 8 | 2026-2학기 소득분위 8분위 이내 (2026-1학기 기준) | NEEDS_REVIEW | UNSUPPORTED_RULE
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 8 | 소득분위 8분위 이내인 학생은 선발 제외 (2026-2학기 기준) | NEEDS_REVIEW | UNSUPPORTED_RULE
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | GTE | 8 | (2026-2학기 기준) 한국장학재단 소득분위 8분위 이내 | NEEDS_REVIEW | UNSUPPORTED_RULE
 			2026 | 2 | TEN_BRACKETS | 5 | CALCULATED | LTE | 4 | 2026년 2학기 4구간 이하 | INELIGIBLE | CONDITION_NOT_MET
 			2026 | 2 | TEN_BRACKETS | 10 | CALCULATED | GTE | 10 | 2026년 2학기 10구간 이상 | ELIGIBLE |
 			2026 | 2 | TEN_BRACKETS | 1 | CALCULATED | IN | [1,2] | 2026년 2학기 1·2구간 | ELIGIBLE |
