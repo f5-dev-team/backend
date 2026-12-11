@@ -15,6 +15,7 @@ record IncomeRule(int year, int semester, IncomeScale scale, String operator, Se
 	private static final String GROUPS = "가나다라마";
 	private static final String BRACKET = "(?:10|[1-9]|[가나다라마])";
 	private static final String SEPARATOR = "\\s*(?:[,，·ㆍ/]\\s*|(?:또는|혹은)\\s+)";
+	private static final Pattern WHITESPACE = Pattern.compile("(?U)\\s+");
 	private static final Pattern SEPARATORS = Pattern.compile("(?U)" + SEPARATOR);
 	private static final String YEAR = "[1-9][0-9]{3}";
 	private static final String TERM_SEPARATOR = "\\s*(?:년(?:도)?|[-–])\\s*";
@@ -37,7 +38,7 @@ record IncomeRule(int year, int semester, IncomeScale scale, String operator, Se
 			+ "\\s*(?:기준)?\\s*(?<close>\\))?\\s*" + INCOME_CRITERION + "\\s*[.。]?\\s*");
 	private static final Pattern TERM_AFTER_CRITERION = Pattern.compile(
 			"(?U)\\s*" + INCOME_CRITERION + "\\s*(?<open>\\()?\\s*" + TERM
-			+ "\\s*기준\\s*(?<close>\\))?\\s*[.。]?\\s*");
+			+ "\\s*(?:기준)?\\s*(?<close>\\))?\\s*[.。]?\\s*");
 	private static final Pattern SPECIAL_TARGET = Pattern.compile(
 			"(?U)\\s*(?:(?:지원\\s*)?대상\\s*[:：]\\s*)?"
 			+ "(?:(?<basic>(?:국민\\s*)?기초\\s*생활(?:\\s*보장)?\\s*수급(?:자)?)"
@@ -47,9 +48,10 @@ record IncomeRule(int year, int semester, IncomeScale scale, String operator, Se
 		if (quote == null) {
 			return Optional.empty();
 		}
-		var target = TERM_BEFORE_CRITERION.matcher(quote);
+		String normalizedQuote = WHITESPACE.matcher(quote).replaceAll(" ").strip();
+		var target = TERM_BEFORE_CRITERION.matcher(normalizedQuote);
 		if (!target.matches()) {
-			target = TERM_AFTER_CRITERION.matcher(quote);
+			target = TERM_AFTER_CRITERION.matcher(normalizedQuote);
 			if (!target.matches()) {
 				return Optional.empty();
 			}

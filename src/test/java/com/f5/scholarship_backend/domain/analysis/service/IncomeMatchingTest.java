@@ -1,5 +1,6 @@
 package com.f5.scholarship_backend.domain.analysis.service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -10,10 +11,12 @@ import com.f5.scholarship_backend.domain.matching.service.NumericConditionMatche
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
 import com.f5.scholarship_backend.domain.student.config.ResidenceCodeCatalog;
 import com.f5.scholarship_backend.domain.student.config.StudentProfileProperties;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class IncomeMatchingTest {
 	private final JsonMapper json = JsonMapper.builder().build();
@@ -31,6 +34,9 @@ class IncomeMatchingTest {
 			2026 | 2 | TEN_BRACKETS | 8 | CALCULATED | LTE | 8 | (2026-2학기 기준) 한국장학재단 소득분위 8분위 이내 | ELIGIBLE |
 			2026 | 1 | TEN_BRACKETS | 3 | CALCULATED | LTE | 8 | (2026-2학기 기준) 한국장학재단 소득분위 8분위 이내 | NEEDS_REVIEW | UNSUPPORTED_RULE
 			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 6 | 한국장학재단 소득분위 6분위 이내 승인자 (2026-2학기 기준) | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 6 | 한국장학재단 소득분위 6분위 이내 승인자 (2026-2학기). | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 6 | 한국장학재단 소득분위 6분위 이내 2026년 2학기。 | ELIGIBLE |
+			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 6 | 한국장학재단 소득분위 6분위 이내 (2026-2학기 | NEEDS_REVIEW | UNSUPPORTED_RULE
 			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 4 | 2027-1학기 재학생으로서 2026-2학기 한국장학재단 소득분위 4분위 이내 | ELIGIBLE |
 			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 8 | 2026년 2학기 학자금 지원 소득구간 8구간 이내 | ELIGIBLE |
 			2026 | 2 | TEN_BRACKETS | 3 | CALCULATED | LTE | 9 | 2026-2학기 학자금지원구간이9구간이하인대학생 | ELIGIBLE |
@@ -81,6 +87,18 @@ class IncomeMatchingTest {
 		for (String field : List.of("other", "incomeBracket")) {
 			assertResult(evaluate(profile, field, "TEXT", null, quote), status, reason);
 		}
+	}
+
+	@Test
+	void handlesLongWhitespaceBeforeTrailingTerm() {
+		String whitespace = " \t\n\u00A0".repeat(4_096);
+		String criterion = "학자금지원구간 6구간 이내" + whitespace;
+		var expected = json.readTree("6");
+
+		assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+			assertThat(IncomeRule.fromQuote(criterion + "(2026-2학기 기준)", "LTE", expected)).isPresent();
+			assertThat(IncomeRule.fromQuote(criterion + "(2026-3학기 기준)", "LTE", expected)).isEmpty();
+		});
 	}
 
 	private AnalysisResultEvaluator.Result evaluate(String profile, String field, String operator, String expected, String quote) {
