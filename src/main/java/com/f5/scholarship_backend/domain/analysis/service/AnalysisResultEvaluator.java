@@ -82,10 +82,17 @@ class AnalysisResultEvaluator {
 	private static final Pattern GPA_OTHER_BASIS = Pattern.compile("백분위|백점|환산");
 	private static final Pattern GPA_COMPLEX_RULE = Pattern.compile("또는|혹은|거나|예외|제외|추천|미충족");
 	private static final Pattern GPA_ALTERNATIVE_SUFFIX = Pattern.compile(
-			GPA_SUBJECT + "(?:[,，;(]\\s*)?(?:또는|혹은|이거나|거나)");
+			GPA_SUBJECT + "(?:[.,，。;(]\\s*)?(?:또는|혹은|이거나|거나|다만|단(?=\\s|[,，:：]))");
 	private static final Pattern NOTICE_WHITESPACE = Pattern.compile("(?U)\\s+");
+	private static final Pattern GACHON_BOARD_POST = Pattern.compile(
+			"https://(?:www\\.)?gachon\\.ac\\.kr(?::443)?/bbs/kor/478/[0-9]+/artclView\\.do(?:[?#].*)?",
+			Pattern.CASE_INSENSITIVE);
+	private static final Pattern OTHER_SCHOOL_GPA = Pattern.compile(
+			"(?:타\\s*(?:대학(?:교)?|학교)|다른\\s*(?:대학(?:교)?|학교)|전적\\s*대(?:학(?:교)?)?"
+			+ "|(?<![가-힣])(?!가천대학교)[가-힣]{2,}대학교)\\s*(?:의\\s*)?"
+			+ "(?:(?:" + GPA_PERIOD + ")\\s*)?(?:" + GPA_LABEL + "|학점)");
 	private static final Pattern GACHON_GPA_THRESHOLD = Pattern.compile(
-			"\\s*(?<school>가천대(?:학교)?\\s*(?:의\\s*)?(?:성적증명서\\s*기준\\s*)?)?"
+			"\\s*(?:(?<school>가천대(?:학교)?\\s*(?:의\\s*)?(?:성적증명서\\s*기준\\s*)?)|본교\\s*(?:의\\s*)?)?"
 			+ "(?:(?<period>" + GPA_PERIOD + ")\\s*)?" + GPA_LABEL + GPA_LABEL_END
 			+ THRESHOLD + GPA_SUBJECT + "[.。]?\\s*");
 
@@ -540,6 +547,9 @@ class AnalysisResultEvaluator {
 		if (period != null && period.startsWith("직전") != "previousSemesterGpa".equals(condition.getFieldName())) {
 			return false;
 		}
+		if (noticeSource.gachonBoard() && period != null && "cumulativeGpa".equals(condition.getFieldName())) {
+			return !OTHER_SCHOOL_GPA.matcher(noticeSource.body()).find();
+		}
 		return threshold.group("school") != null || noticeSource.gachonIssuer();
 	}
 
@@ -668,7 +678,7 @@ class AnalysisResultEvaluator {
 		};
 	}
 
-	record NoticeSource(boolean gachonIssuer, boolean conflictingBasis, String body) {
+	record NoticeSource(boolean gachonIssuer, boolean gachonBoard, boolean conflictingBasis, String body) {
 		boolean containsCompleteDepartmentRestriction(String quote) {
 			String statement = NOTICE_WHITESPACE.matcher(quote).replaceAll(" ").strip().replaceFirst("[.。]$", "");
 			var restriction = Pattern.compile("(?U)(?:\\A|[.。]\\s+)" + NOTICE_HEADING + Pattern.quote(statement.stripTrailing())
@@ -688,13 +698,14 @@ class AnalysisResultEvaluator {
 			return Pattern.compile(Pattern.quote(normalizedQuote) + GPA_ALTERNATIVE_SUFFIX.pattern()).matcher(body).find();
 		}
 
-		static NoticeSource from(String organization, String body) {
+		static NoticeSource from(String organization, String sourceUrl, String body) {
 			String issuer = organization == null ? "" : organization.strip();
 			boolean gachonIssuer = "가천대학교".equals(issuer) || "가천대".equals(issuer);
 			boolean conflictingBasis = GPA_OTHER_BASIS.matcher(body).find() || GPA_SCALE.matcher(body).results()
 					.map(scale -> scale.group(1) == null ? scale.group(2) : scale.group(1))
 					.anyMatch(scale -> new BigDecimal(scale).compareTo(GPA_MAX) != 0);
-			return new NoticeSource(gachonIssuer, conflictingBasis, body);
+			boolean gachonBoard = sourceUrl != null && GACHON_BOARD_POST.matcher(sourceUrl).matches();
+			return new NoticeSource(gachonIssuer, gachonBoard, conflictingBasis, body);
 		}
 	}
 
