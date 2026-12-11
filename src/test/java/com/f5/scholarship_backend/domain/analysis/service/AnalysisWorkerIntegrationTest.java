@@ -534,6 +534,27 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void comparesTheDepartmentListWithTheChemistryTypoFromTheAnnouncement() {
+		var departments = List.of("화공생명공학전공", "바이오나노학과", "식품생명공학과", "생명과학과",
+				"화학화", "약학과", "바이오로직스학과");
+		String quote = String.join(", ", departments);
+		long scholarship = addDepartmentNotice("department-chemistry-typo",
+				"2026-2학기 재학생으로서 아래 소속전공분야에 해당하는 자. " + quote,
+				quote, "IN", json.writeValueAsString(departments), true);
+
+		long outside = startAnalysis();
+		var chemistry = profiles.save(userId, json.readValue(PROFILE.replace("\"CS\"", "\"CHEMISTRY\""),
+				StudentProfileSaveRequest.class)).profile();
+		long inside = Long.parseLong(analyses.create(userId, chemistry.version()).analysisId());
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(outside, scholarship, "eligibility_status")).isEqualTo("INELIGIBLE");
+		assertThat(queryResult(outside, scholarship, "unmet_conditions")).contains("CONDITION_NOT_MET");
+		assertThat(queryResult(inside, scholarship, "eligibility_status")).isEqualTo("ELIGIBLE");
+	}
+
+	@Test
 	void comparesOnlyTheParentDepartmentOfVerifiedNoticeWideRestrictions() {
 		String quote = "공고 전체 필수 지원 자격: 기악과(관현악전공)만 선발.";
 		long notice = addDepartmentNotice("department-specialization", "지원 안내. " + quote, quote, "TEXT", null, true);

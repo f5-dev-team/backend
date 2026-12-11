@@ -307,6 +307,7 @@ student-profile:
       - '바이오나노학과'
     CHEMISTRY:
       - '화학과'
+      - '화학화'
     PHYSICS:
       - '물리학과'
     LIFE_SCIENCE:
