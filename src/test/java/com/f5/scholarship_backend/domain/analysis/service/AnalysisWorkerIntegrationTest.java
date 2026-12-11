@@ -394,7 +394,7 @@ class AnalysisWorkerIntegrationTest {
 				quoted, quoted, "cumulativeGpa", "3.8");
 		String plain = "전체 평균 평점 3.8 이상";
 		long withoutSchoolName = addGpaNotice("gpa-board-no-school-name", "외부 재단",
-				plain, plain, "cumulativeGpa", "3.8");
+				"한국대학교에서 장학 설명회를 개최한다. " + plain, plain, "cumulativeGpa", "3.8");
 		jdbc.update("update scholarship_versions set source_url = ? where scholarship_id in (?, ?)",
 				"https://www.gachon.ac.kr/bbs/kor/478/125845/artclView.do", original, withoutSchoolName);
 
@@ -423,6 +423,11 @@ class AnalysisWorkerIntegrationTest {
 				"한국대학교 " + quote, quote, "cumulativeGpa", "3.8");
 		long exception = addGpaNotice("gpa-board-exception", "외부 재단",
 				quote + ". 다만 추천자에게는 예외 적용", quote, "cumulativeGpa", "3.8");
+		long annotatedException = addGpaNotice("gpa-board-annotated-exception", "외부 재단",
+				quote + ". ※ 다만 추천자에게는 예외 적용", quote, "cumulativeGpa", "3.8");
+		String clippedQuote = "전체 평균평점이 3.8이상인 자";
+		long acquiredElsewhere = addGpaNotice("gpa-board-earned-at-other-school", "외부 재단",
+				"한국대학교에서 취득한 " + clippedQuote, clippedQuote, "cumulativeGpa", "3.8");
 		long unverified = addGpaNotice("gpa-board-unverified", "외부 재단",
 				"학교 안내", quote, "cumulativeGpa", "3.8");
 		long wrongPeriod = addGpaNotice("gpa-board-wrong-term", "외부 재단",
@@ -431,7 +436,8 @@ class AnalysisWorkerIntegrationTest {
 				quote, quote, "cumulativeGpa", "3.8");
 		long unrelatedHost = addGpaNotice("gpa-wrong-host", "외부 재단",
 				quote, quote, "cumulativeGpa", "3.8");
-		for (long scholarship : List.of(alternativeScale, percentile, otherSchool, exception, unverified, wrongPeriod)) {
+		for (long scholarship : List.of(alternativeScale, percentile, otherSchool, acquiredElsewhere, exception,
+				annotatedException, unverified, wrongPeriod)) {
 			jdbc.update("update scholarship_versions set source_url = ? where scholarship_id = ?",
 					"https://www.gachon.ac.kr/bbs/kor/478/125845/artclView.do", scholarship);
 		}
@@ -445,8 +451,8 @@ class AnalysisWorkerIntegrationTest {
 
 		long id = startAnalysisWithPreviousGpa("4.0");
 		assertThat(worker.runNext()).isTrue();
-		for (long scholarship : List.of(alternativeScale, percentile, otherSchool, otherNamedSchool, exception,
-				unverified, wrongPeriod, unrelatedBoard, unrelatedHost)) {
+		for (long scholarship : List.of(alternativeScale, percentile, otherSchool, otherNamedSchool, acquiredElsewhere,
+				exception, annotatedException, unverified, wrongPeriod, unrelatedBoard, unrelatedHost)) {
 			assertThat(queryResult(id, scholarship, "eligibility_status")).as("scholarship %s", scholarship)
 					.isEqualTo("NEEDS_REVIEW");
 			assertThat(queryResult(id, scholarship, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
