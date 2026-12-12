@@ -92,7 +92,8 @@ class AnalysisExecution {
 			Predicate<ScholarshipCondition> verifiedBodyQuote = condition -> isVerifiedBodyQuote(condition, body);
 			var result = evaluator.evaluate(profile, requirements, requirementsComplete,
 					job.getCreatedAt(), target.getStartAt(), target.getEndAt(),
-					AnalysisResultEvaluator.NoticeSource.from(target.getOrganization(), body), verifiedBodyQuote, target.getTitle());
+					AnalysisResultEvaluator.NoticeSource.from(target.getOrganization(), target.getSourceUrl(), body),
+					verifiedBodyQuote, target.getTitle());
 			var unresolved = rag.enrich(item.getId().scholarshipId(), target.getVersion(), profile, requirements,
 					result.unresolved(), body, ragDeadline);
 			var sources = evidenceFor(target, result.evidence(), verifiedBodyQuote);

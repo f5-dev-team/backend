@@ -387,6 +387,78 @@ class AnalysisWorkerIntegrationTest {
 		}
 	}
 
+	@Test
+	void defaultsCumulativeGpaOnGachonBoardWithoutRequiringTheSchoolName() {
+		String quoted = "본교 전체 평균평점이 3.8이상인 자";
+		long original = addGpaNotice("gpa-board-production-wording", "효림장학재단",
+				quoted, quoted, "cumulativeGpa", "3.8");
+		String plain = "전체 평균 평점 3.8 이상";
+		long withoutSchoolName = addGpaNotice("gpa-board-no-school-name", "외부 재단",
+				"한국대학교에서 장학 설명회를 개최한다. " + plain, plain, "cumulativeGpa", "3.8");
+		jdbc.update("update scholarship_versions set source_url = ? where scholarship_id in (?, ?)",
+				"https://www.gachon.ac.kr/bbs/kor/478/125845/artclView.do", original, withoutSchoolName);
+
+		for (String gpa : List.of("3.7", "3.8", "3.9")) {
+			var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"cumulativeGpa\":3.30",
+					"\"cumulativeGpa\":" + gpa), StudentProfileSaveRequest.class)).profile();
+			long id = Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+			assertThat(worker.runNext()).isTrue();
+			String status = "3.7".equals(gpa) ? "INELIGIBLE" : "ELIGIBLE";
+			for (long scholarship : List.of(original, withoutSchoolName)) {
+				assertThat(queryResult(id, scholarship, "eligibility_status")).as("GPA %s", gpa).isEqualTo(status);
+			}
+		}
+	}
+
+	@Test
+	void keepsAmbiguousGpaOnGachonBoardForReview() {
+		String quote = "본교 전체 평균평점이 3.8이상인 자";
+		long alternativeScale = addGpaNotice("gpa-board-other-scale", "외부 재단",
+				"4.3 만점 기준. " + quote, quote, "cumulativeGpa", "3.8");
+		long percentile = addGpaNotice("gpa-board-percentile", "외부 재단",
+				quote + ". 백분위 환산 점수로 심사", quote, "cumulativeGpa", "3.8");
+		long otherSchool = addGpaNotice("gpa-board-other-school", "외부 재단",
+				"전적 대학 전체 평균평점으로 평가한다. " + quote, quote, "cumulativeGpa", "3.8");
+		long otherNamedSchool = addGpaNotice("gpa-board-other-school-name", "외부 재단",
+				"한국대학교 " + quote, quote, "cumulativeGpa", "3.8");
+		long exception = addGpaNotice("gpa-board-exception", "외부 재단",
+				quote + ". 다만 추천자에게는 예외 적용", quote, "cumulativeGpa", "3.8");
+		long annotatedException = addGpaNotice("gpa-board-annotated-exception", "외부 재단",
+				quote + ". ※ 다만 추천자에게는 예외 적용", quote, "cumulativeGpa", "3.8");
+		String clippedQuote = "전체 평균평점이 3.8이상인 자";
+		long acquiredElsewhere = addGpaNotice("gpa-board-earned-at-other-school", "외부 재단",
+				"한국대학교에서 취득한 " + clippedQuote, clippedQuote, "cumulativeGpa", "3.8");
+		long unverified = addGpaNotice("gpa-board-unverified", "외부 재단",
+				"학교 안내", quote, "cumulativeGpa", "3.8");
+		long wrongPeriod = addGpaNotice("gpa-board-wrong-term", "외부 재단",
+				quote, quote, "previousSemesterGpa", "3.8");
+		long unrelatedBoard = addGpaNotice("gpa-wrong-board", "외부 재단",
+				quote, quote, "cumulativeGpa", "3.8");
+		long unrelatedHost = addGpaNotice("gpa-wrong-host", "외부 재단",
+				quote, quote, "cumulativeGpa", "3.8");
+		for (long scholarship : List.of(alternativeScale, percentile, otherSchool, acquiredElsewhere, exception,
+				annotatedException, unverified, wrongPeriod)) {
+			jdbc.update("update scholarship_versions set source_url = ? where scholarship_id = ?",
+					"https://www.gachon.ac.kr/bbs/kor/478/125845/artclView.do", scholarship);
+		}
+		jdbc.update("update scholarship_versions set source_url = ? where scholarship_id = ?",
+				"https://www.gachon.ac.kr/bbs/kor/479/125845/artclView.do", unrelatedBoard);
+		jdbc.update("update scholarship_versions set source_url = ? where scholarship_id = ?",
+				"https://www.gachon.ac.kr.example.test/bbs/kor/478/125845/artclView.do", unrelatedHost);
+		jdbc.update("update scholarship_versions set source_url = ?, source_text = ? where scholarship_id = ?",
+				"https://www.gachon.ac.kr/bbs/kor/478/125845/artclView.do",
+				"한국대학교 전체 평균평점이 3.8이상인 자. " + quote, otherNamedSchool);
+
+		long id = startAnalysisWithPreviousGpa("4.0");
+		assertThat(worker.runNext()).isTrue();
+		for (long scholarship : List.of(alternativeScale, percentile, otherSchool, otherNamedSchool, acquiredElsewhere,
+				exception, annotatedException, unverified, wrongPeriod, unrelatedBoard, unrelatedHost)) {
+			assertThat(queryResult(id, scholarship, "eligibility_status")).as("scholarship %s", scholarship)
+					.isEqualTo("NEEDS_REVIEW");
+			assertThat(queryResult(id, scholarship, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
+		}
+	}
+
 	private long startAnalysisWithPreviousGpa(String gpa) {
 		var profile = profiles.save(userId, json.readValue(PROFILE.replace("\"previousSemesterGpa\":null",
 				"\"previousSemesterGpa\":" + gpa), StudentProfileSaveRequest.class)).profile();
@@ -459,6 +531,27 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(queryResult(analysis, unmapped, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
 		assertThat(queryResult(analysis, ambiguous, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
 		assertThat(queryResult(analysis, dotted, "eligibility_status")).isEqualTo("INELIGIBLE");
+	}
+
+	@Test
+	void comparesTheDepartmentListWithTheChemistryTypoFromTheAnnouncement() {
+		var departments = List.of("화공생명공학전공", "바이오나노학과", "식품생명공학과", "생명과학과",
+				"화학화", "약학과", "바이오로직스학과");
+		String quote = String.join(", ", departments);
+		long scholarship = addDepartmentNotice("department-chemistry-typo",
+				"2026-2학기 재학생으로서 아래 소속전공분야에 해당하는 자. " + quote,
+				quote, "IN", json.writeValueAsString(departments), true);
+
+		long outside = startAnalysis();
+		var chemistry = profiles.save(userId, json.readValue(PROFILE.replace("\"CS\"", "\"CHEMISTRY\""),
+				StudentProfileSaveRequest.class)).profile();
+		long inside = Long.parseLong(analyses.create(userId, chemistry.version()).analysisId());
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(outside, scholarship, "eligibility_status")).isEqualTo("INELIGIBLE");
+		assertThat(queryResult(outside, scholarship, "unmet_conditions")).contains("CONDITION_NOT_MET");
+		assertThat(queryResult(inside, scholarship, "eligibility_status")).isEqualTo("ELIGIBLE");
 	}
 
 	@Test
