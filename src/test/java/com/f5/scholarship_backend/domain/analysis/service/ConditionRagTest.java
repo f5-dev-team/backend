@@ -104,6 +104,12 @@ class ConditionRagTest {
         assertRequest(second);
     }
 
+    @Test
+    void skipsHttpCallWhenAnalysisBudgetHasExpired() {
+        assertThat(enrich(first, "quote", Duration.ofSeconds(-1))).containsExactly(unresolved(first));
+        assertThat(requests).isEmpty();
+    }
+
     private void assertRejected(String body) {
         assertThat(enrich(first, body, Duration.ofSeconds(5))).containsExactly(unresolved(first));
         assertRequest(first);

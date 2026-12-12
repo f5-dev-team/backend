@@ -4,11 +4,17 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import com.f5.scholarship_backend.domain.analysis.dto.ConditionResult;
 import com.f5.scholarship_backend.domain.analysis.entity.AnalysisEvidence;
 import com.f5.scholarship_backend.domain.analysis.enums.AnalysisStatus;
 import com.f5.scholarship_backend.domain.analysis.enums.ApplicationPeriodStatus;
@@ -17,13 +23,16 @@ import com.f5.scholarship_backend.domain.analysis.repository.AnalysisEvidenceRep
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisItemRepository.AnalysisTarget;
 import com.f5.scholarship_backend.domain.analysis.repository.AnalysisJobRepository;
+import com.f5.scholarship_backend.domain.matching.enums.EligibilityStatus;
 import com.f5.scholarship_backend.domain.notification.service.NotificationGenerationService;
 import com.f5.scholarship_backend.domain.scholarship.entity.ScholarshipCondition;
+import com.f5.scholarship_backend.domain.scholarship.enums.UserScholarshipState;
 import com.f5.scholarship_backend.domain.scholarship.repository.ScholarshipConditionRepository;
 import org.jsoup.Jsoup;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
@@ -80,6 +89,7 @@ class AnalysisExecution {
 		var targets = items.findTargets(id);
 		var byScholarship = conditions.findForAnalysis(id).stream()
 				.collect(Collectors.groupingBy(ScholarshipCondition::getScholarshipId));
+		var evaluated = new ArrayList<EvaluatedTarget>(targets.size());
 		for (var target : targets) {
 			if (target.getVersion() == null) {
 				throw new IllegalStateException("Analysis target version is missing");
@@ -94,16 +104,24 @@ class AnalysisExecution {
 					job.getCreatedAt(), target.getStartAt(), target.getEndAt(),
 					AnalysisResultEvaluator.NoticeSource.from(target.getOrganization(), target.getSourceUrl(), body),
 					verifiedBodyQuote, target.getTitle());
-			var unresolved = rag.enrich(item.getId().scholarshipId(), target.getVersion(), profile, requirements,
-					result.unresolved(), body, ragDeadline);
-			var sources = evidenceFor(target, result.evidence(), verifiedBodyQuote);
+			evaluated.add(new EvaluatedTarget(target, requirements, body, result));
+		}
+
+		var enriched = enrichByRecommendation(id, job.getUserId(), profile, evaluated, ragDeadline);
+		for (var evaluation : evaluated) {
+			var target = evaluation.target();
+			var item = target.getItem();
+			var requirements = evaluation.requirements();
+			var result = evaluation.result();
+			var unresolved = enriched.getOrDefault(evaluation.scholarshipId(), result.unresolved());
+			var sources = evidenceFor(target, result.evidence(), condition -> isVerifiedBodyQuote(condition, evaluation.body()));
 			EvidenceStatus evidenceStatus = EvidenceStatus.UNAVAILABLE;
 			if (!sources.isEmpty()) {
 				evidence.saveAll(sources);
 				// A document ID identifies the attachment, but its extracted text is not available here.
 				boolean allQuotesVerified = sources.size() == requirements.size()
 						&& sources.stream().allMatch(source -> source.getDocumentId() == null);
-				evidenceStatus = requirementsComplete && allQuotesVerified
+				evidenceStatus = !Boolean.FALSE.equals(target.getRequirementsComplete()) && allQuotesVerified
 						? EvidenceStatus.AVAILABLE : EvidenceStatus.PARTIAL;
 			}
 			String periodMessage = result.period() == ApplicationPeriodStatus.UNKNOWN ? "공고에서 신청 기간을 확인해 주세요." : null;
@@ -114,6 +132,52 @@ class AnalysisExecution {
 		job.complete(now());
 		jobs.flush();
 		notifications.recordEligible(id, job.getCompletedAt());
+	}
+
+	private Map<Long, List<ConditionResult>> enrichByRecommendation(long analysisId, long userId, JsonNode profile,
+			List<EvaluatedTarget> evaluated, long deadline) {
+		if (!rag.isEnabled() || deadline - System.nanoTime() <= 0) {
+			return Map.of();
+		}
+		var candidates = evaluated.stream()
+				.filter(value -> ConditionRag.hasUnresolvedText(value.requirements(), value.result().unresolved()))
+				.toList();
+		if (candidates.isEmpty()) {
+			return Map.of();
+		}
+		var metadata = items.findRecommendationMetadata(analysisId, userId, UserScholarshipState.HIDDEN).stream()
+				.collect(Collectors.toMap(AnalysisItemRepository.RecommendationMetadata::getScholarshipId, value -> value));
+		var ranks = new HashMap<Long, RecommendationRank>();
+		for (var candidate : candidates) {
+			var result = candidate.result();
+			var recommendation = metadata.get(candidate.scholarshipId());
+			if (recommendation != null && result.status() != EligibilityStatus.INELIGIBLE) {
+				var requiredIds = candidate.requirements().stream().filter(ScholarshipCondition::isRequired)
+						.map(ScholarshipCondition::getConditionId).collect(Collectors.toSet());
+				ranks.put(candidate.scholarshipId(), RecommendationRank.from(result.status(),
+						recommendation.getApplicationEndAt(), candidate.scholarshipId(), requiredIds,
+						Stream.concat(result.unmet().stream(), result.unresolved().stream())));
+			}
+		}
+		// Candidates outside the recommendation list keep their previous relative order after ranked candidates.
+		var ordered = candidates.stream().sorted(Comparator.comparing(
+				value -> ranks.get(value.scholarshipId()), Comparator.nullsLast(RecommendationRank.ORDER))).toList();
+		var enriched = new HashMap<Long, List<ConditionResult>>();
+		for (var candidate : ordered) {
+			if (deadline - System.nanoTime() <= 0) {
+				break;
+			}
+			enriched.put(candidate.scholarshipId(), rag.enrich(candidate.scholarshipId(), candidate.target().getVersion(),
+					profile, candidate.requirements(), candidate.result().unresolved(), candidate.body(), deadline));
+		}
+		return enriched;
+	}
+
+	private record EvaluatedTarget(AnalysisTarget target, List<ScholarshipCondition> requirements,
+			String body, AnalysisResultEvaluator.Result result) {
+		long scholarshipId() {
+			return target.getItem().getId().scholarshipId();
+		}
 	}
 
 	private static List<AnalysisEvidence> evidenceFor(AnalysisTarget target,

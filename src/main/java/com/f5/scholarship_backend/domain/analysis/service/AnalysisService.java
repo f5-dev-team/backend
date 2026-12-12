@@ -9,7 +9,6 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Set;
@@ -174,12 +173,7 @@ public class AnalysisService {
 						Collectors.mapping(ScholarshipCondition::getConditionId, Collectors.toSet())));
 		var ranked = rows.stream()
 				.map(row -> score(row, requiredByScholarship.getOrDefault(row.getScholarshipId(), Set.of())))
-				.sorted(Comparator.comparingInt((ScoredRecommendation value) ->
-							value.row().getEligibilityStatus() == EligibilityStatus.ELIGIBLE ? 0 : 1)
-						.thenComparing(AnalysisService::compareScores)
-						.thenComparing(value -> value.row().getApplicationEndAt(),
-								Comparator.nullsLast(Comparator.naturalOrder()))
-						.thenComparing(value -> value.row().getScholarshipId(), Comparator.reverseOrder()))
+				.sorted(Comparator.comparing(ScoredRecommendation::rank, RecommendationRank.ORDER))
 				.limit(3)
 				.map(value -> toRecommendation(value.row()))
 				.toList();
@@ -187,23 +181,13 @@ public class AnalysisService {
 	}
 
 	private ScoredRecommendation score(RecommendationRow row, Set<String> requiredIds) {
-		Set<String> notMet = new HashSet<>();
-		Stream.concat(json.readValue(row.getUnmetConditions(), CONDITIONS_TYPE).stream(),
-						json.readValue(row.getUnresolvedConditions(), CONDITIONS_TYPE).stream())
-				.map(ConditionResult::conditionId)
-				.filter(id -> id != null && requiredIds.contains(id))
-				.forEach(notMet::add);
-		return new ScoredRecommendation(row, requiredIds.size() - notMet.size(), requiredIds.size());
+		var findings = Stream.concat(json.readValue(row.getUnmetConditions(), CONDITIONS_TYPE).stream(),
+				json.readValue(row.getUnresolvedConditions(), CONDITIONS_TYPE).stream());
+		return new ScoredRecommendation(row, RecommendationRank.from(row.getEligibilityStatus(), row.getApplicationEndAt(),
+				row.getScholarshipId(), requiredIds, findings));
 	}
 
-	private static int compareScores(ScoredRecommendation left, ScoredRecommendation right) {
-		if (left.total() == 0 || right.total() == 0) {
-			return Boolean.compare(left.total() == 0, right.total() == 0);
-		}
-		return Long.compare((long) right.met() * left.total(), (long) left.met() * right.total());
-	}
-
-	private record ScoredRecommendation(RecommendationRow row, int met, int total) { }
+	private record ScoredRecommendation(RecommendationRow row, RecommendationRank rank) { }
 
 	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public AnalysisEvidenceResponse findEvidence(String userId, String analysisId, String scholarshipId) {
