@@ -67,12 +67,21 @@ class AnalysisResultEvaluator {
 	private static final Pattern GPA_SCALE = Pattern.compile(
 			"(?<![0-9.])(" + DECIMAL + ")\\s*(?:점\\s*)?(?:만점(?:\\s*기준)?|기준)"
 			+ "|만점\\s*[:：]?\\s*(" + DECIMAL + ")(?![0-9.])");
-	private static final String THRESHOLD = "(?<threshold>" + DECIMAL + ")\\s*(?:점\\s*)?"
-			+ "(?<relation>이상|이하|(?:와|과)?\\s*(?:동일|일치))";
+	private static final String GPA_RELATION = "(?<relation>이상|이하|(?:와|과)?\\s*(?:동일|일치))";
+	private static final String THRESHOLD = "(?<threshold>" + DECIMAL + ")\\s*(?:점\\s*)?" + GPA_RELATION;
 	private static final String GPA_PERIOD = "직전\\s*학기|전체|누적";
 	private static final String GPA_LABEL = "(?:성적\\s*)?(?:평점\\s*평균|평균\\s*평점|평점|성적|GPA)";
 	private static final String GPA_LABEL_END = "\\s*(?:(?:이|가|은|는|[:：])\\s*)?";
 	private static final String GPA_SUBJECT = "\\s*(?:인\\s*(?:자|학생|재학생)|이어야\\s*합니다)?\\s*";
+	private static final String GPA_RATIO_SCORE = "(?<![0-9./])(?<threshold>" + DECIMAL + ")\\s*/\\s*"
+			+ "(?<scale>" + DECIMAL + ")\\s*(?:점\\s*)?" + GPA_RELATION;
+	private static final Pattern GPA_RATIO = Pattern.compile(GPA_RATIO_SCORE);
+	private static final Pattern GPA_RATIO_CLAUSE = Pattern.compile(
+			"(?U)\\s*(?:(?<period>" + GPA_PERIOD + ")\\s*)?(?:" + GPA_LABEL + GPA_LABEL_END + ")?"
+			+ GPA_RATIO_SCORE + GPA_SUBJECT
+			+ "(?:\\(\\s*(?<otherScale>" + DECIMAL + ")\\s*(?:점\\s*)?만점\\s*기준\\s*"
+			+ "(?<otherThreshold>" + DECIMAL + ")\\s*(?:점\\s*)?(?<otherRelation>이상|이하)\\s*\\))?"
+			+ "\\s*[.。]?\\s*");
 	private static final Pattern THRESHOLD_BEFORE_SCALE = Pattern.compile(
 			"(?<![0-9.])" + THRESHOLD + GPA_SUBJECT + "(?:\\(|\\[)?\\s*\\z");
 	private static final Pattern SCALE_END = Pattern.compile("\\s*(?:[)\\].,;]|\\z)");
@@ -538,7 +547,7 @@ class AnalysisResultEvaluator {
 	private static boolean usesGachonGpaDefault(ScholarshipCondition condition, JsonNode expected, String quote,
 			NoticeSource noticeSource) {
 		if (noticeSource.conflictingBasis() || condition.getGpaScale() != null
-				|| GPA_SCALE.matcher(quote).find()) {
+				|| GPA_SCALE.matcher(quote).find() || GPA_RATIO.matcher(quote).find()) {
 			return false;
 		}
 		var threshold = GACHON_GPA_THRESHOLD.matcher(quote);
@@ -561,6 +570,10 @@ class AnalysisResultEvaluator {
 			return false;
 		}
 
+		if (GPA_RATIO.matcher(quote).find()) {
+			return hasConfirmedGpaRatio(condition, expected, quote);
+		}
+
 		boolean confirmed = false;
 		var scales = GPA_SCALE.matcher(quote);
 		while (scales.find()) {
@@ -579,6 +592,29 @@ class AnalysisResultEvaluator {
 					|| (after.lookingAt() && matchesThreshold(after, condition, expected));
 		}
 		return confirmed;
+	}
+
+	private static boolean hasConfirmedGpaRatio(ScholarshipCondition condition, JsonNode expected, String quote) {
+		var ratio = GPA_RATIO_CLAUSE.matcher(quote);
+		if (!ratio.matches() || new BigDecimal(ratio.group("scale")).compareTo(GPA_MAX) != 0
+				|| !matchesThreshold(ratio, condition, expected)) {
+			return false;
+		}
+		String period = ratio.group("period");
+		boolean previousSemester = period != null && period.startsWith("직전");
+		if (previousSemester != "previousSemesterGpa".equals(condition.getFieldName())) {
+			return false;
+		}
+
+		String otherScale = ratio.group("otherScale");
+		if (otherScale == null) {
+			return true;
+		}
+		// A separate, explicitly scaled threshold is not used to compare the student's 4.5-scale GPA.
+		BigDecimal alternateScale = new BigDecimal(otherScale);
+		return alternateScale.compareTo(GPA_MAX) != 0 && alternateScale.signum() > 0
+				&& new BigDecimal(ratio.group("otherThreshold")).compareTo(alternateScale) <= 0
+				&& ratio.group("relation").equals(ratio.group("otherRelation"));
 	}
 
 	private static boolean matchesThreshold(Matcher threshold, ScholarshipCondition condition,

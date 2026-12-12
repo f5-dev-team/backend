@@ -317,6 +317,14 @@ class AnalysisWorkerIntegrationTest {
 						"평점 3.0 이상(4.5점 만점 환산 점수도 기재)", "NEEDS_REVIEW"),
 				new GpaCase("mismatched-value", "GTE", "3.0", "3.5 이상(4.5 만점)", "NEEDS_REVIEW"),
 				new GpaCase("mismatched-operator", "GTE", "3.0", "3.0 이하(4.5 만점)", "NEEDS_REVIEW"),
+				new GpaCase("ratio-minimum", "GTE", "3.30", "전체 성적평점이 3.3/4.5 이상인 학생", "ELIGIBLE"),
+				new GpaCase("ratio-upper-bound", "LTE", "3.30", "3.3 / 4.50 이하", "ELIGIBLE"),
+				new GpaCase("ratio-other-scale", "GTE", "3.5", "전체 평점 3.5/4 이상", "NEEDS_REVIEW"),
+				new GpaCase("ratio-value-mismatch", "GTE", "3.0", "전체 평점 3.3/4.5 이상", "NEEDS_REVIEW"),
+				new GpaCase("ratio-direction-mismatch", "GTE", "3.3", "전체 평점 3.3/4.5 이하", "NEEDS_REVIEW"),
+				new GpaCase("ratio-conflict", "GTE", "3.3", "전체 평점 3.3/4.5 이상 (4.5 만점 기준 3.6 이상)", "NEEDS_REVIEW"),
+				new GpaCase("ratio-alternative", "GTE", "3.3", "전체 평점 3.3/4.5 이상 또는 지도교수 추천", "NEEDS_REVIEW"),
+				new GpaCase("ratio-period-mismatch", "GTE", "3.3", "직전학기 3.3/4.5 이상", "NEEDS_REVIEW"),
 				new GpaCase("other-scale", "GTE", "3.0", "3.0 이상(5점 만점)", "NEEDS_REVIEW"));
 		var targets = new LinkedHashMap<Long, GpaCase>();
 		for (var testCase : cases) {
@@ -330,6 +338,32 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(analyses.findStatus(userId, Long.toString(id)).processedCount()).isEqualTo(cases.size());
 		targets.forEach((scholarship, testCase) -> assertThat(queryResult(id, scholarship, "eligibility_status"))
 				.as(testCase.key()).isEqualTo(testCase.expectedStatus()));
+	}
+
+	@Test
+	void comparesSlashGpaAtTheBoundaryAndRequiresExplicitPreviousSemesterScope() {
+		long cumulative = addScholarship("gpa-asaan-ratio", "READY");
+		addCondition(cumulative, 1, "cumulativeGpa", "GTE", "3.7",
+				"성적 평점이 3.7/4.5 이상인 학생 (4.3 만점 기준 3.54 이상)", true);
+		jdbc.update("update scholarship_conditions set gpa_scale = 4.50 where scholarship_id = ?", cumulative);
+		long ambiguous = addScholarship("gpa-ratio-unknown-period", "READY");
+		addCondition(ambiguous, 1, "previousSemesterGpa", "GTE", "3.7", "성적평점 3.7/4.5 이상", true);
+		long previous = addScholarship("gpa-ratio-explicit-period", "READY");
+		addCondition(previous, 1, "previousSemesterGpa", "GTE", "3.7", "직전 학기 성적평점 3.7/4.5 이상", true);
+
+		long below = startAnalysis();
+		var profile = profiles.save(userId, json.readValue(PROFILE
+				.replace("\"cumulativeGpa\":3.30", "\"cumulativeGpa\":3.7")
+				.replace("\"previousSemesterGpa\":null", "\"previousSemesterGpa\":3.7"),
+				StudentProfileSaveRequest.class)).profile();
+		long boundary = Long.parseLong(analyses.create(userId, profile.version()).analysisId());
+
+		assertThat(worker.runNext()).isTrue();
+		assertThat(worker.runNext()).isTrue();
+		assertThat(queryResult(below, cumulative, "eligibility_status")).isEqualTo("INELIGIBLE");
+		assertThat(queryResult(boundary, cumulative, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(boundary, previous, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(boundary, ambiguous, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
 	}
 
 	@Test
