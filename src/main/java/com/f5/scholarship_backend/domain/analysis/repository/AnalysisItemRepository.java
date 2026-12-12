@@ -69,19 +69,33 @@ public interface AnalysisItemRepository extends JpaRepository<AnalysisItem, Anal
 			""" + COMPLETED_RECOMMENDATIONS + "order by i.scholarshipId desc")
 	List<RecommendationRow> findRecommendations(long analysisId, EligibilityStatus eligibilityStatus, Pageable page);
 
-	String LATEST_RECOMMENDATIONS = """
+	String LATEST_RECOMMENDATION_SCOPE = """
 			from AnalysisItem i
 			join ScholarshipVersion v on v.scholarshipId = i.scholarshipId
 			left join UserScholarshipStateEntity us
 			    on us.userId = :userId and us.scholarshipId = i.scholarshipId
-			where i.analysisId = :analysisId and i.exclusionReason is null and i.resultCompletedAt is not null
+			where i.analysisId = :analysisId and i.exclusionReason is null
 			  and v.version = (select max(latest.version) from ScholarshipVersion latest
 			                   where latest.scholarshipId = i.scholarshipId)
-			  and (:eligibilityStatus is null or i.eligibilityStatus = :eligibilityStatus)
 			  and not exists (select 1 from UserScholarshipStateEntity hidden
 			                  where hidden.userId = :userId and hidden.scholarshipId = i.scholarshipId
 			                    and hidden.state = :hiddenState)
 			""" + RECOMMENDATION_NOTICE_SCOPE;
+
+	String LATEST_RECOMMENDATIONS = LATEST_RECOMMENDATION_SCOPE + """
+			and i.resultCompletedAt is not null
+			and (:eligibilityStatus is null or i.eligibilityStatus = :eligibilityStatus)
+			""";
+
+	@Query("select i.scholarshipId as scholarshipId, v.applicationEndAt as applicationEndAt "
+			+ LATEST_RECOMMENDATION_SCOPE)
+	List<RecommendationMetadata> findRecommendationMetadata(long analysisId, long userId,
+			UserScholarshipState hiddenState);
+
+	interface RecommendationMetadata {
+		long getScholarshipId();
+		Instant getApplicationEndAt();
+	}
 
 	@Query("select count(i) " + LATEST_RECOMMENDATIONS)
 	long countRecommendations(long analysisId, long userId, EligibilityStatus eligibilityStatus,

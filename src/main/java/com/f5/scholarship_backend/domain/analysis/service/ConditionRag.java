@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.regex.Pattern;
 import com.f5.scholarship_backend.domain.analysis.dto.AiOpinion;
 import com.f5.scholarship_backend.domain.analysis.dto.ConditionResult;
@@ -37,11 +38,24 @@ class ConditionRag {
         this.documents = documents;
     }
 
+    boolean isEnabled() {
+        return enabled;
+    }
+
+    static boolean hasUnresolvedText(List<ScholarshipCondition> requirements, List<ConditionResult> unresolved) {
+        return unresolvedText(requirements, unresolved).findAny().isPresent();
+    }
+
+    private static Stream<ScholarshipCondition> unresolvedText(
+            List<ScholarshipCondition> requirements, List<ConditionResult> unresolved) {
+        var ids = unresolved.stream().map(ConditionResult::conditionId).collect(Collectors.toSet());
+        return requirements.stream().filter(c -> ids.contains(c.getConditionId()) && "TEXT".equals(c.getOperator()));
+    }
+
     List<ConditionResult> enrich(long id, int version, JsonNode profile, List<ScholarshipCondition> requirements,
             List<ConditionResult> unresolved, String body, long deadline) {
         if (!enabled || unresolved.isEmpty() || deadline - System.nanoTime() <= 0) return unresolved;
-        var ids = unresolved.stream().map(ConditionResult::conditionId).collect(Collectors.toSet());
-        var selected = requirements.stream().filter(c -> ids.contains(c.getConditionId()) && "TEXT".equals(c.getOperator()))
+        var selected = unresolvedText(requirements, unresolved)
                 .map(c -> new Input(c.getConditionId(), c.getFieldName(), c.getDescription(), c.getSourceQuote())).toList();
         if (selected.isEmpty()) return unresolved;
         var request = Map.of("scholarshipId", Long.toString(id), "scholarshipVersion", version,

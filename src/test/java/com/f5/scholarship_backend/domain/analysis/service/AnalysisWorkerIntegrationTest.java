@@ -47,12 +47,16 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -77,6 +81,7 @@ class AnalysisWorkerIntegrationTest {
 	@Autowired private AnalysisService analyses;
 	@Autowired private AnalysisWorker worker;
 	@Autowired private AnalysisExecution execution;
+	@MockitoSpyBean private ConditionRag rag;
 	@Autowired private StudentProfileService profiles;
 	@Autowired private ScholarshipRepository scholarships;
 	@Autowired private ScholarshipVersionRepository versions;
@@ -1400,6 +1405,37 @@ class AnalysisWorkerIntegrationTest {
 
 	private String authorization(String id, UserRole role) {
 		return "Bearer " + tokens.createAccessToken(id, role);
+	}
+
+	@Test
+	void sendsUnresolvedTextInRecommendationOrderWithoutChangingResults() {
+		long lower = addScholarship("rag-lower", "READY");
+		addCondition(lower, 1, "other", "TEXT", null, "추천서 필요", true);
+		long eligible = addScholarship("rag-eligible-without-text", "READY");
+		addCondition(eligible, 1, "grade", "GTE", "2", "", true);
+		long higher = addScholarship("rag-higher", "READY");
+		addCondition(higher, 1, "grade", "GTE", "2", "", true);
+		addCondition(higher, 1, "other", "TEXT", null, "추천서 필요", true);
+
+		var called = new ArrayList<Long>();
+		var deadlines = new ArrayList<Long>();
+		doReturn(true).when(rag).isEnabled();
+		doAnswer(call -> {
+			called.add(call.getArgument(0));
+			deadlines.add(call.getArgument(6));
+			return call.getArgument(4);
+		}).when(rag).enrich(anyLong(), anyInt(), any(), anyList(), anyList(), anyString(), anyLong());
+
+		long id = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+
+		assertThat(called).containsExactly(higher, lower);
+		assertThat(deadlines).hasSize(2).containsOnly(deadlines.get(0));
+		assertThat(queryResult(id, higher, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(id, higher, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
+		assertThat(analyses.findTopRecommendations(userId, Long.toString(id)).items())
+				.extracting(item -> item.scholarshipId())
+				.containsExactly(Long.toString(eligible), Long.toString(higher), Long.toString(lower));
 	}
 
 	private long startAnalysis() {
