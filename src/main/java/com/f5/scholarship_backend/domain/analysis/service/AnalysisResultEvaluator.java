@@ -75,12 +75,13 @@ class AnalysisResultEvaluator {
 	private static final String GPA_SUBJECT = "\\s*(?:인\\s*(?:자|학생|재학생)|이어야\\s*합니다)?\\s*";
 	private static final String GPA_RATIO_SCORE = "(?<![0-9./])(?<threshold>" + DECIMAL + ")\\s*/\\s*"
 			+ "(?<scale>" + DECIMAL + ")\\s*(?:점\\s*)?" + GPA_RELATION;
-	private static final Pattern GPA_RATIO = Pattern.compile(GPA_RATIO_SCORE);
+	private static final Pattern GPA_RATIO = Pattern.compile("(?U)" + GPA_RATIO_SCORE);
 	private static final Pattern GPA_RATIO_CLAUSE = Pattern.compile(
 			"(?U)\\s*(?:(?<period>" + GPA_PERIOD + ")\\s*)?(?:" + GPA_LABEL + GPA_LABEL_END + ")?"
 			+ GPA_RATIO_SCORE + GPA_SUBJECT
-			+ "(?:\\(\\s*(?<otherScale>" + DECIMAL + ")\\s*(?:점\\s*)?만점\\s*기준\\s*"
-			+ "(?<otherThreshold>" + DECIMAL + ")\\s*(?:점\\s*)?(?<otherRelation>이상|이하)\\s*\\))?"
+			+ "(?:\\(\\s*(?:(?<otherScale>" + DECIMAL + ")\\s*(?:점\\s*)?만점\\s*기준\\s*"
+			+ "(?<otherThreshold>" + DECIMAL + ")|(?<otherRatioThreshold>" + DECIMAL + ")\\s*/\\s*"
+			+ "(?<otherRatioScale>" + DECIMAL + "))\\s*(?:점\\s*)?(?<otherRelation>이상|이하)\\s*\\))?"
 			+ "\\s*[.。]?\\s*");
 	private static final Pattern THRESHOLD_BEFORE_SCALE = Pattern.compile(
 			"(?<![0-9.])" + THRESHOLD + GPA_SUBJECT + "(?:\\(|\\[)?\\s*\\z");
@@ -570,13 +571,25 @@ class AnalysisResultEvaluator {
 			return false;
 		}
 
-		if (GPA_RATIO.matcher(quote).find()) {
+		var ratios = GPA_RATIO.matcher(quote);
+		var scales = GPA_SCALE.matcher(quote);
+		boolean hasRatio = ratios.find();
+		boolean hasScale = scales.find();
+		if (hasRatio && (!hasScale || ratios.start() < scales.start())) {
 			return hasConfirmedGpaRatio(condition, expected, quote);
+		}
+		if (!hasScale) {
+			return false;
+		}
+		while (hasRatio) {
+			if (new BigDecimal(ratios.group("scale")).compareTo(GPA_MAX) == 0) {
+				return false;
+			}
+			hasRatio = ratios.find();
 		}
 
 		boolean confirmed = false;
-		var scales = GPA_SCALE.matcher(quote);
-		while (scales.find()) {
+		do {
 			String scale = scales.group(1) == null ? scales.group(2) : scales.group(1);
 			if (new BigDecimal(scale).compareTo(GPA_MAX) != 0) {
 				if (declaredScale == null) {
@@ -590,7 +603,7 @@ class AnalysisResultEvaluator {
 			var after = THRESHOLD_AFTER_SCALE.matcher(tail);
 			confirmed |= (before.find() && SCALE_END.matcher(tail).lookingAt() && matchesThreshold(before, condition, expected))
 					|| (after.lookingAt() && matchesThreshold(after, condition, expected));
-		}
+		} while (scales.find());
 		return confirmed;
 	}
 
@@ -607,13 +620,18 @@ class AnalysisResultEvaluator {
 		}
 
 		String otherScale = ratio.group("otherScale");
+		String otherThreshold = ratio.group("otherThreshold");
+		if (otherScale == null) {
+			otherScale = ratio.group("otherRatioScale");
+			otherThreshold = ratio.group("otherRatioThreshold");
+		}
 		if (otherScale == null) {
 			return true;
 		}
 		// A separate, explicitly scaled threshold is not used to compare the student's 4.5-scale GPA.
 		BigDecimal alternateScale = new BigDecimal(otherScale);
 		return alternateScale.compareTo(GPA_MAX) != 0 && alternateScale.signum() > 0
-				&& new BigDecimal(ratio.group("otherThreshold")).compareTo(alternateScale) <= 0
+				&& new BigDecimal(otherThreshold).compareTo(alternateScale) <= 0
 				&& ratio.group("relation").equals(ratio.group("otherRelation"));
 	}
 
