@@ -107,6 +107,39 @@ class AnalysisWorkerIntegrationTest {
 
 	@ParameterizedTest
 	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
+			KOREAN, KOREAN, true, ELIGIBLE
+			FOREIGNER, FOREIGNER, true, ELIGIBLE
+			KOREAN, FOREIGNER, true, INELIGIBLE
+			FOREIGNER, KOREAN, true, INELIGIBLE
+			, FOREIGNER, true, NEEDS_REVIEW
+			KOREAN, FOREIGNER, false, ELIGIBLE
+			""")
+	void evaluatesNationalityFromSavedStudentProfile(String nationality, String expected, boolean required,
+			String expectedStatus) {
+		var request = (tools.jackson.databind.node.ObjectNode) json.readTree(PROFILE);
+		if (nationality != null) {
+			request.put("nationalityType", nationality);
+		}
+		var profile = profiles.save(userId, json.readValue(json.writeValueAsString(request), StudentProfileSaveRequest.class));
+		long scholarship = addScholarship("nationality", "READY");
+		addCondition(scholarship, 1, "grade", "GTE", "2", "", true);
+		addCondition(scholarship, 1, "nationalityType", "EQ", json.writeValueAsString(expected), "", required);
+
+		long id = Long.parseLong(analyses.create(userId, profile.profile().version()).analysisId());
+		assertThat(worker.runNext()).isTrue();
+
+		assertThat(queryResult(id, scholarship, "eligibility_status")).isEqualTo(expectedStatus);
+		switch (expectedStatus) {
+			case "INELIGIBLE" -> assertThat(queryResult(id, scholarship, "unmet_conditions"))
+					.contains("nationalityType", "CONDITION_NOT_MET");
+			case "NEEDS_REVIEW" -> assertThat(queryResult(id, scholarship, "unresolved_conditions"))
+					.contains("nationalityType", "PROFILE_VALUE_MISSING");
+			default -> { }
+		}
+	}
+
+	@ParameterizedTest
+	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
 			[글로벌] [글로벌] 합성 공고, CS, true, ELIGIBLE, ,
 			[메디컬] 합성 공고, CS, true, INELIGIBLE, CONDITION_NOT_MET,
 			[글로벌] 합성 공고, NURSING, true, INELIGIBLE, CONDITION_NOT_MET,
