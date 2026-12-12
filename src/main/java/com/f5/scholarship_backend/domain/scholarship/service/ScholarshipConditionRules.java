@@ -1,7 +1,9 @@
 package com.f5.scholarship_backend.domain.scholarship.service;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.Set;
+import com.f5.scholarship_backend.domain.student.enums.NationalityType;
 import tools.jackson.databind.JsonNode;
 
 /** Shared value and operator rules for extracted and administrator-entered conditions. */
@@ -16,6 +18,10 @@ public final class ScholarshipConditionRules {
 	public static boolean isValid(String field, String operator, JsonNode expected, BigDecimal scale) {
 		if (field == null || operator == null || !OPERATORS.contains(operator)) {
 			return false;
+		}
+		if ("nationalityType".equals(field)) {
+			return scale == null && "EQ".equals(operator) && expected != null && expected.isString()
+					&& Arrays.stream(NationalityType.values()).anyMatch(type -> type.name().equals(expected.asString()));
 		}
 		boolean numeric = NUMERIC_FIELDS.contains(field);
 		boolean text = STRING_FIELDS.contains(field);

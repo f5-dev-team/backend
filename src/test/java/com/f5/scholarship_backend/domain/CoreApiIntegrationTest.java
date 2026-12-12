@@ -111,7 +111,7 @@ class CoreApiIntegrationTest {
 		createCandidate("processing", "PROCESSING", null);
 		createCandidate("failed", "FAILED", null);
 		createCandidate("expired", "FAILED", Instant.now().minusSeconds(3600));
-		saveAnalysisProfile(PROFILE);
+		saveAnalysisProfile(PROFILE.replace("\"gender\":null", "\"gender\":null,\"nationalityType\":\"KOREAN\""));
 		String location = mockMvc.perform(post(ANALYSIS_URL).header("Authorization", bearerToken(student))
 						.contentType(MediaType.APPLICATION_JSON).content("{\"profileVersion\":1}"))
 				.andExpect(status().isAccepted())
@@ -129,7 +129,7 @@ class CoreApiIntegrationTest {
 		mockMvc.perform(get(ANALYSIS_URL + "/not-an-id").header("Authorization", bearerToken(student)))
 				.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"));
 
-		saveAnalysisProfile(PROFILE.replace("750", "0"));
+		saveAnalysisProfile(PROFILE.replace("750", "0").replace("\"gender\":null", "\"gender\":null,\"nationalityType\":\"FOREIGNER\""));
 		addCandidateVersion(ready, 3);
 		setProcessingStatus(ready, "FAILED");
 
@@ -153,7 +153,8 @@ class CoreApiIntegrationTest {
 		var snapshot = json.readTree(jdbc.queryForObject("SELECT profile_snapshot FROM analyses WHERE analysis_id = ?",
 				String.class, id));
 		assertThat(snapshot.isObject()).isTrue();
-		assertThat(snapshot.size()).isEqualTo(11);
+		assertThat(snapshot.size()).isEqualTo(12);
+		assertThat(snapshot.get("nationalityType").asString()).isEqualTo("KOREAN");
 		assertThat(snapshot.get("volunteerMinutes").longValue()).isEqualTo(750L);
 		assertThat(snapshot.get("previousSemesterGpa").isNull()).isTrue();
 		assertThat(snapshot.get("birthDate").asString()).isEqualTo("2004-06-01");
