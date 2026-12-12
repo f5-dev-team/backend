@@ -188,6 +188,30 @@ class DocumentAnalysisIntegrationTest {
 		assertThat(savedPriority(scholarship, 2)).isEqualTo(expectedPriority);
 	}
 
+	@ParameterizedTest
+	@CsvSource({"KOREAN", "FOREIGNER"})
+	void storesExtractedNationalityCondition(String nationality) {
+		long scholarship = createScholarship("requirement-nationality", "[]");
+		var response = json.readValue("""
+				{"analysisId":"doc-502","scholarshipId":"%d","scholarshipVersion":1,
+				"processingStatus":"COMPLETED","requirementsComplete":true,"requirements":[
+				{"field":"nationalityType","operator":"EQ","expectedValue":"%s","required":true,
+				"description":"국적 제한","sourceQuote":"국적 제한"}]}
+				""".formatted(scholarship, nationality), DocumentAnalysisResult.class);
+		when(client.submit(any())).thenReturn(new Accepted("doc-502", "QUEUED"));
+		when(client.read("doc-502")).thenReturn(response);
+
+		worker.runOnce();
+		pollDue(scholarship);
+		worker.runOnce();
+
+		assertThat(status(scholarship)).isEqualTo("READY");
+		assertThat(jdbc.queryForObject("""
+				select expected_value from scholarship_conditions
+				where scholarship_id = ? and version = 1 and field_name = 'nationalityType'
+				""", String.class, scholarship)).isEqualTo(json.writeValueAsString(nationality));
+	}
+
 	private Integer savedPriority(long scholarship, int version) {
 		return jdbc.queryForObject("""
 				select priority from scholarship_conditions where scholarship_id = ? and version = ?
