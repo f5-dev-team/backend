@@ -28,6 +28,7 @@ import com.f5.scholarship_backend.domain.student.dto.StudentProfileSaveRequest.S
 import com.f5.scholarship_backend.domain.student.enums.Campus;
 import com.f5.scholarship_backend.domain.student.enums.EnrollmentStatus;
 import com.f5.scholarship_backend.domain.student.enums.Gender;
+import com.f5.scholarship_backend.domain.student.enums.NationalityType;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -336,6 +337,9 @@ class AnalysisResultEvaluator {
 			case "enrollmentStatus" -> compareExact(condition, actual, expected,
 					value -> isEnumName(value, EnrollmentStatus.values()));
 			case "gender" -> compareExact(condition, actual, expected, value -> isEnumName(value, Gender.values()));
+			case "nationalityType" -> "EQ".equals(condition.getOperator())
+					? compareExact(condition, actual, expected, value -> isEnumName(value, NationalityType.values()))
+					: review(condition, ConditionReason.UNSUPPORTED_RULE);
 			default -> review(condition, ConditionReason.UNSUPPORTED_RULE);
 		};
 	}
