@@ -20,6 +20,7 @@ import com.f5.scholarship_backend.domain.document.client.DocumentException;
 import com.f5.scholarship_backend.domain.document.config.DocumentAnalysisProperties;
 import com.f5.scholarship_backend.domain.document.dto.DocumentAnalysisRequest;
 import com.f5.scholarship_backend.domain.document.dto.DocumentAnalysisResult;
+import com.f5.scholarship_backend.domain.document.enums.OriginalFileType;
 import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepository;
 import com.f5.scholarship_backend.domain.document.repository.VersionDocumentRepository.DocumentAnalysisSource;
 import com.f5.scholarship_backend.domain.scholarship.entity.Scholarship;
@@ -136,11 +137,12 @@ class DocumentAnalysisState {
 			fail(scholarship, "CONDITION_EXTRACTION_FAILED", now());
 			return;
 		}
-		var ids = documents.findDocumentAnalysisSources(claim.scholarshipId(), claim.version()).stream()
-				.map(document -> document.getDocumentId().toString()).collect(Collectors.toSet());
+		var attachments = analysisAttachments(version);
+		var ids = attachments.files().stream().map(document -> document.getDocumentId().toString())
+				.collect(Collectors.toSet());
 		var validated = requirements.validate(result, claim.scholarshipId(), claim.version(), ids);
 		conditions.saveAll(validated);
-		version.recordConditionExtraction(result.requirementsComplete());
+		version.recordConditionExtraction(result.requirementsComplete() && attachments.complete());
 		recordApplicationPeriod(version, result);
 		scholarship.finishDocumentAnalysis(now());
 	}
@@ -201,8 +203,7 @@ class DocumentAnalysisState {
 
 	private DocumentAnalysisRequest buildRequest(ScholarshipVersion version) {
 		long id = version.getScholarshipId();
-		var files = documents.findDocumentAnalysisSources(id, version.getVersion());
-		validateSourceAttachments(version, files);
+		var files = analysisAttachments(version).files();
 		if (files.stream().anyMatch(file -> !Objects.equals(properties.sourceBucket(), file.getBucket()))) {
 			throw DocumentException.storage();
 		}
@@ -218,24 +219,41 @@ class DocumentAnalysisState {
 				publishedDate == null ? null : publishedDate.toString(), version.getTitle());
 	}
 
-	private void validateSourceAttachments(ScholarshipVersion version, List<DocumentAnalysisSource> files) {
+	private AnalysisAttachments analysisAttachments(ScholarshipVersion version) {
+		var stored = documents.findDocumentAnalysisSources(version.getScholarshipId(), version.getVersion());
+		var analyzable = stored.stream()
+				.filter(file -> OriginalFileType.valueOf(file.getFileType()).supportsDocumentAnalysis()).toList();
+		boolean complete = stored.size() == analyzable.size();
 		String metadata = version.getSourceAttachments();
 		if (metadata == null) {
-			return;
+			return new AnalysisAttachments(analyzable, complete);
 		}
 		try {
 			var attachments = json.readTree(metadata);
 			if (!attachments.isArray()) {
 				throw DocumentException.download();
 			}
-			var unmatched = attachments.valueStream().filter(attachment -> !hasLinkedDocument(attachment, files)).toList();
-			if (!unmatched.isEmpty() && !matchesImportedAttachments(version, unmatched, files)) {
+			var unmatched = attachments.valueStream().filter(attachment -> !hasLinkedDocument(attachment, stored)).toList();
+			var required = unmatched.stream().filter(attachment -> !canSkipUnlinkedAttachment(attachment)).toList();
+			if (!required.isEmpty() && !matchesImportedAttachments(version, required, stored)) {
 				throw DocumentException.download();
 			}
+			return new AnalysisAttachments(analyzable, complete && unmatched.size() == required.size());
 		} catch (JacksonException invalidLinks) {
 			throw DocumentException.download();
 		}
 	}
+
+	private static boolean canSkipUnlinkedAttachment(JsonNode attachment) {
+		var name = attachment.path("name");
+		var url = attachment.path("url");
+		var documentId = attachment.get("documentId");
+		return (documentId == null || documentId.isNull()) && name.isString() && !name.asString().isBlank()
+				&& url.isString() && !url.asString().isBlank()
+				&& !OriginalFileType.fromName(name.asString()).map(OriginalFileType::supportsDocumentAnalysis).orElse(false);
+	}
+
+	private record AnalysisAttachments(List<DocumentAnalysisSource> files, boolean complete) { }
 
 	private static boolean hasLinkedDocument(JsonNode attachment, List<DocumentAnalysisSource> files) {
 		var url = attachment.path("url");

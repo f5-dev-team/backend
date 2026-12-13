@@ -16,7 +16,8 @@ public interface VersionDocumentRepository extends JpaRepository<VersionDocument
 	List<DocumentMetadata> findDocumentMetadata(long scholarshipId, int version);
 
 	@Query("""
-			select d.id as documentId, d.bucket as bucket, d.key as objectKey, d.sourceFileUrl as sourceUrl, d.sha256 as sha256
+			select d.id as documentId, d.bucket as bucket, d.key as objectKey, d.sourceFileUrl as sourceUrl, d.sha256 as sha256,
+			       d.fileType as fileType
 			from VersionDocument link join ScholarshipDocument d
 			    on d.id = link.documentId and d.scholarshipId = link.scholarshipId
 			where link.scholarshipId = :scholarshipId and link.version = :version
@@ -30,6 +31,7 @@ public interface VersionDocumentRepository extends JpaRepository<VersionDocument
 		String getObjectKey();
 		String getSourceUrl();
 		String getSha256();
+		String getFileType();
 	}
 
 	interface DocumentMetadata {

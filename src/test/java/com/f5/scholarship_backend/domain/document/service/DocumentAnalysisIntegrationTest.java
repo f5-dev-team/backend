@@ -271,6 +271,38 @@ class DocumentAnalysisIntegrationTest {
 		verifyNoInteractions(client);
 	}
 
+	@ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+	void analyzesReadableSourcesAndMarksSkippedPosterIncomplete(boolean storedPoster) {
+		long scholarship = createScholarship("poster-not-readable", "[]");
+		long pdfId = addDocument(scholarship);
+		Long posterId = null;
+		if (storedPoster) {
+			var file = new StoredAttachment("poster.png", URI.create("https://example.test/poster"),
+					OriginalFileType.PNG, "b".repeat(64), 128, "fixture-bucket", "scholarship-originals/poster.png", null);
+			posterId = documents.save(new ScholarshipDocument(scholarship, file, Instant.now())).getId();
+			documentLinks.save(new VersionDocument(scholarship, 1, posterId));
+		}
+		jdbc.update("update scholarship_versions set source_attachments = ? where scholarship_id = ?", """
+				[{"name":"original.pdf","url":"https://example.test/file","documentId":%d},
+				 {"name":"poster.png","url":"https://example.test/poster","documentId":%s}]
+				""".formatted(pdfId, posterId), scholarship);
+		when(client.submit(any())).thenReturn(new Accepted("doc-501", "QUEUED"));
+		when(client.read("doc-501")).thenReturn(result(scholarship, 1, pdfId));
+
+		worker.runOnce();
+		verify(client).submit(new DocumentAnalysisRequest(Long.toString(scholarship), 1, "공고 본문",
+				List.of(new DocumentAnalysisRequest.Document(Long.toString(pdfId), "scholarship-originals/notice.pdf")),
+				null, "합성 공고"));
+		pollDue(scholarship);
+		worker.runOnce();
+
+		assertThat(status(scholarship)).isEqualTo("READY");
+		assertThat(conditionCount(scholarship)).isEqualTo(1);
+		assertThat(versions.findById(new ScholarshipVersion.Key(scholarship, 1)).orElseThrow()
+				.getRequirementsComplete()).isFalse();
+	}
+
 	@Test
 	void rejectsSourceLocationsOutsideTheVersion() {
 		long scholarship = createScholarship("wrong-location", "[]");

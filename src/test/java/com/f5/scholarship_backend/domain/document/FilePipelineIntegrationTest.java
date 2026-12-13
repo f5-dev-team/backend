@@ -148,14 +148,32 @@ class FilePipelineIntegrationTest {
         assertThat(scholarships.count()).isZero(); assertThat(documents.count()).isZero(); assertThat(objects).hasSize(1);
     }
     @Test void unsupportedFileKeepsRawSourceAndDoesNotPretendDocumentComplete() {
-        var post = post("제목", List.of(file("안내.hwpx", 1)));
+        var post = post("제목", List.of(file("안내.bmp", 1)));
         var prepared = pipeline.prepare(post);
         assertThat(prepared.unsupported()).isTrue(); assertThat(prepared.files()).isEmpty();
         collector.collect(post, prepared.files(), owner);
-        assertThat(versions.findAll().get(0).getSourceAttachments()).contains("안내.hwpx");
+        assertThat(versions.findAll().get(0).getSourceAttachments()).contains("안내.bmp");
         assertThat(scholarships.findAll().get(0).getProcessingStatus()).isEqualTo("PENDING");
         verifyNoInteractions(downloader, storage);
     }
+    @Test void recrawlingUnlinkedPosterStoresOriginalAndCreatesNewVersion() {
+        var poster = file("poster.png", 1);
+        var post = post("제목", List.of(poster));
+        assertThat(collector.collect(post, List.of(), owner)).isEqualTo("COLLECTED");
+        byte[] png = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQioAAAAASUVORK5CYII=");
+        when(downloader.download(poster)).thenReturn(png);
+
+        assertThat(collect(post)).isEqualTo("COLLECTED");
+        assertThat(collect(post)).isEqualTo("SKIPPED");
+        assertThat(documents.findAll()).singleElement().satisfies(document -> {
+            assertThat(document.getFileType()).isEqualTo("PNG");
+            assertThat(objects.get(document.getKey())).containsExactly(png);
+        });
+        assertThat(links.findAll()).singleElement().satisfies(link -> assertThat(link.getVersion()).isEqualTo(2));
+        assertThat(versions.count()).isEqualTo(2);
+    }
+
     @Test void adminCorrectionIsNotOverwrittenWhenOnlyFileBytesChange() {
         var post = post("제목", List.of(file("a.pdf", 1))); collect(post);
         Long id = scholarships.findAll().get(0).getId();
@@ -172,7 +190,7 @@ class FilePipelineIntegrationTest {
         verifyNoInteractions(downloader, storage);
     }
     @Test void workerPreservesUnsupportedOnlyOriginalWithoutCountingAnError() {
-        mockWorkerNotice("<a href='/bbs/kor/478/1/download.do'>\uc548\ub0b4.hwpx</a>");
+        mockWorkerNotice("<a href='/bbs/kor/478/1/download.do'>\uc548\ub0b4.bmp</a>");
 
         Long id = job.runOnce();
 
@@ -182,13 +200,13 @@ class FilePipelineIntegrationTest {
         assertThat(run.getFailedCount()).isZero();
         assertThat(errors.count()).isZero();
         assertThat(versions.findAll()).singleElement().satisfies(version ->
-                assertThat(version.getSourceAttachments()).contains("\uc548\ub0b4.hwpx", "download.do"));
+                assertThat(version.getSourceAttachments()).contains("\uc548\ub0b4.bmp", "download.do"));
         assertThat(documents.count()).isZero();
         verifyNoInteractions(downloader, storage);
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"docx", "png"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"gif", "bmp"})
     void workerCollectsSupportedFileAlongsideUnsupportedOriginal(String extension) {
         mockWorkerNotice("<a href='/bbs/kor/478/1/download.do'>supported.pdf</a>"
                 + "<a href='/bbs/kor/478/2/download.do'>unsupported." + extension + "</a>");
@@ -209,7 +227,7 @@ class FilePipelineIntegrationTest {
 
     @Test void workerStillRecordsSupportedDownloadFailureInMixedNotice() {
         mockWorkerNotice("<a href='/bbs/kor/478/1/download.do'>supported.pdf</a>"
-                + "<a href='/bbs/kor/478/2/download.do'>unsupported.docx</a>");
+                + "<a href='/bbs/kor/478/2/download.do'>unsupported.bmp</a>");
         when(downloader.download(any())).thenThrow(DocumentException.download());
 
         var run = runs.findById(job.runOnce()).orElseThrow();
