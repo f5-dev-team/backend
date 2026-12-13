@@ -84,6 +84,12 @@ class AnalysisResultEvaluator {
 			+ "(?<otherThreshold>" + DECIMAL + ")|(?<otherRatioThreshold>" + DECIMAL + ")\\s*/\\s*"
 			+ "(?<otherRatioScale>" + DECIMAL + "))\\s*(?:점\\s*)?(?<otherRelation>이상|이하)\\s*\\))?"
 			+ "\\s*[.。]?\\s*");
+	private static final Pattern GPA_COMMA_SEPARATED_SCALES = Pattern.compile(
+			"(?U)\\s*(?:(?<period>" + GPA_PERIOD + ")\\s*)?" + GPA_LABEL + GPA_LABEL_END
+			+ "(?<threshold>" + DECIMAL + ")\\s*/\\s*(?<scale>4\\.50*)\\s*(?:점\\s*)?"
+			+ "(?:(?<firstRelation>이상|이하)\\s*)?[,，]\\s*"
+			+ "(?<otherThreshold>" + DECIMAL + ")\\s*/\\s*4\\.30*\\s*(?:점\\s*)?"
+			+ GPA_RELATION + GPA_SUBJECT + "[.。]?\\s*");
 	private static final Pattern THRESHOLD_BEFORE_SCALE = Pattern.compile(
 			"(?<![0-9.])" + THRESHOLD + GPA_SUBJECT + "(?:\\(|\\[)?\\s*\\z");
 	private static final Pattern SCALE_END = Pattern.compile("\\s*(?:[)\\].,;]|\\z)");
@@ -575,6 +581,17 @@ class AnalysisResultEvaluator {
 			return false;
 		}
 
+		var paired = GPA_COMMA_SEPARATED_SCALES.matcher(quote);
+		if (paired.matches()) {
+			String firstRelation = paired.group("firstRelation");
+			String relation = paired.group("relation");
+			return ("이상".equals(relation) || "이하".equals(relation))
+					&& (firstRelation == null || firstRelation.equals(relation))
+					&& new BigDecimal(paired.group("otherThreshold")).compareTo(new BigDecimal("4.3")) <= 0
+					&& matchesThreshold(paired, condition, expected)
+					&& matchesGpaPeriod(paired, condition);
+		}
+
 		var ratios = GPA_RATIO.matcher(quote);
 		var scales = GPA_SCALE.matcher(quote);
 		boolean hasRatio = ratios.find();
@@ -617,9 +634,7 @@ class AnalysisResultEvaluator {
 				|| !matchesThreshold(ratio, condition, expected)) {
 			return false;
 		}
-		String period = ratio.group("period");
-		boolean previousSemester = period != null && period.startsWith("직전");
-		if (previousSemester != "previousSemesterGpa".equals(condition.getFieldName())) {
+		if (!matchesGpaPeriod(ratio, condition)) {
 			return false;
 		}
 
@@ -637,6 +652,12 @@ class AnalysisResultEvaluator {
 		return alternateScale.compareTo(GPA_MAX) != 0 && alternateScale.signum() > 0
 				&& new BigDecimal(otherThreshold).compareTo(alternateScale) <= 0
 				&& ratio.group("relation").equals(ratio.group("otherRelation"));
+	}
+
+	private static boolean matchesGpaPeriod(Matcher clause, ScholarshipCondition condition) {
+		String period = clause.group("period");
+		boolean previousSemester = period != null && period.startsWith("직전");
+		return previousSemester == "previousSemesterGpa".equals(condition.getFieldName());
 	}
 
 	private static boolean matchesThreshold(Matcher threshold, ScholarshipCondition condition,

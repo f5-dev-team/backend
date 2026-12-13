@@ -415,6 +415,54 @@ class AnalysisWorkerIntegrationTest {
 	}
 
 	@Test
+	void comparesPreviousGpaWithCommaSeparatedScalesOnlyWhenScopeAndValueMatch() {
+		String paired = "직전 학기 평점 3.2/4.5, 3.0/4.3이상";
+		long supported = addScholarship("gpa-paired-scales", "READY");
+		addCondition(supported, 1, "previousSemesterGpa", "GTE", "3.2", paired, true);
+		jdbc.update("update scholarship_conditions set gpa_scale = 4.50 where scholarship_id = ?", supported);
+		long onlyOtherScale = addScholarship("gpa-paired-ai-other-scale", "READY");
+		addCondition(onlyOtherScale, 1, "previousSemesterGpa", "GTE", "3.0", paired, true);
+		jdbc.update("update scholarship_conditions set gpa_scale = 4.30 where scholarship_id = ?", onlyOtherScale);
+		long ambiguousPeriod = addScholarship("gpa-paired-unknown-period", "READY");
+		addCondition(ambiguousPeriod, 1, "previousSemesterGpa", "GTE", "3.2",
+				"평점 3.2/4.5, 3.0/4.3이상", true);
+		long conflictingDirection = addScholarship("gpa-paired-conflicting", "READY");
+		addCondition(conflictingDirection, 1, "previousSemesterGpa", "GTE", "3.2",
+				"직전 학기 평점 3.2/4.5 이하, 3.0/4.3 이상", true);
+		long unknownScale = addScholarship("gpa-unscoped-attachment", "READY");
+		addCondition(unknownScale, 1, "previousSemesterGpa", "GTE", "3.0", "직전학기 성적 3.0 이상", true);
+		addCondition(unknownScale, 1, "previousSemesterGpa", "GTE", "3.5", "직전학기 성적 3.5 이상", true);
+
+		long missing = startAnalysis();
+		long below = startAnalysisWithPreviousGpa("3.19");
+		long boundary = startAnalysisWithPreviousGpa("3.20");
+		assertThat(worker.runNext()).isTrue();
+		assertThat(worker.runNext()).isTrue();
+		assertThat(worker.runNext()).isTrue();
+
+		assertThat(queryResult(missing, supported, "unresolved_conditions")).contains("PROFILE_VALUE_MISSING");
+		assertThat(queryResult(below, supported, "eligibility_status")).isEqualTo("INELIGIBLE");
+		assertThat(queryResult(boundary, supported, "eligibility_status")).isEqualTo("ELIGIBLE");
+		for (long ambiguous : List.of(onlyOtherScale, ambiguousPeriod, conflictingDirection, unknownScale)) {
+			assertThat(queryResult(boundary, ambiguous, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+			assertThat(queryResult(boundary, ambiguous, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
+		}
+	}
+
+	@Test
+	void keepsGradeReviewWhenApplicantTracksCannotBeResolved() {
+		long scholarship = addScholarship("grade-unresolved-applicant-tracks", "READY");
+		addCondition(scholarship, 1, "grade", "TEXT", null,
+				"일반대 재학생 3학년 이상(전문대 및 농업계 대학 농식품계열 학과는 1학년 2학기 이상)", true);
+
+		long id = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+
+		assertThat(queryResult(id, scholarship, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(id, scholarship, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
+	}
+
+	@Test
 	void comparesTheExactProductionGpaWordingAndReportsTheGap() {
 		long scholarship = addScholarship("production-gpa-wording", "READY");
 		addCondition(scholarship, 1, "previousSemesterGpa", "GTE", "2.5",
