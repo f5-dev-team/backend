@@ -420,6 +420,8 @@ class AnalysisWorkerIntegrationTest {
 		long supported = addScholarship("gpa-paired-scales", "READY");
 		addCondition(supported, 1, "previousSemesterGpa", "GTE", "3.2", paired, true);
 		jdbc.update("update scholarship_conditions set gpa_scale = 4.50 where scholarship_id = ?", supported);
+		long unexpectedSuffix = addScholarship("gpa-paired-unexpected-suffix", "READY");
+		addCondition(unexpectedSuffix, 1, "previousSemesterGpa", "GTE", "3.2", paired + "   X", true);
 		long onlyOtherScale = addScholarship("gpa-paired-ai-other-scale", "READY");
 		addCondition(onlyOtherScale, 1, "previousSemesterGpa", "GTE", "3.0", paired, true);
 		jdbc.update("update scholarship_conditions set gpa_scale = 4.30 where scholarship_id = ?", onlyOtherScale);
@@ -443,7 +445,7 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(queryResult(missing, supported, "unresolved_conditions")).contains("PROFILE_VALUE_MISSING");
 		assertThat(queryResult(below, supported, "eligibility_status")).isEqualTo("INELIGIBLE");
 		assertThat(queryResult(boundary, supported, "eligibility_status")).isEqualTo("ELIGIBLE");
-		for (long ambiguous : List.of(onlyOtherScale, ambiguousPeriod, conflictingDirection, unknownScale)) {
+		for (long ambiguous : List.of(unexpectedSuffix, onlyOtherScale, ambiguousPeriod, conflictingDirection, unknownScale)) {
 			assertThat(queryResult(boundary, ambiguous, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
 			assertThat(queryResult(boundary, ambiguous, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
 		}

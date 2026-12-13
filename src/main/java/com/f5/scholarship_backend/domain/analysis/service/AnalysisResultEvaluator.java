@@ -581,7 +581,8 @@ class AnalysisResultEvaluator {
 			return false;
 		}
 
-		var paired = GPA_COMMA_SEPARATED_SCALES.matcher(quote);
+		String matchingQuote = NOTICE_WHITESPACE.matcher(quote).replaceAll(" ").strip();
+		var paired = GPA_COMMA_SEPARATED_SCALES.matcher(matchingQuote);
 		if (paired.matches()) {
 			String firstRelation = paired.group("firstRelation");
 			String relation = paired.group("relation");
@@ -597,7 +598,7 @@ class AnalysisResultEvaluator {
 		boolean hasRatio = ratios.find();
 		boolean hasScale = scales.find();
 		if (hasRatio && (!hasScale || ratios.start() < scales.start())) {
-			return hasConfirmedGpaRatio(condition, expected, quote);
+			return hasConfirmedGpaRatio(condition, expected, matchingQuote);
 		}
 		if (!hasScale) {
 			return false;
