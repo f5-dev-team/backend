@@ -190,6 +190,47 @@ class AnalysisWorkerIntegrationTest {
 		}
 	}
 
+	@ParameterizedTest
+	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
+			KOREAN, ENROLLED, ELIGIBLE,
+			FOREIGNER, ENROLLED, INELIGIBLE, CONDITION_NOT_MET
+			, ENROLLED, NEEDS_REVIEW, PROFILE_VALUE_MISSING
+			KOREAN, OTHER, NEEDS_REVIEW, PROFILE_VALUE_MISSING
+			""")
+	void evaluatesNotice30QuotesAcrossBodyAndAttachment(String nationality, String enrollment,
+			String expectedStatus, String expectedReason) {
+		var request = (tools.jackson.databind.node.ObjectNode) json.readTree(PROFILE);
+		request.put("enrollmentStatus", enrollment);
+		if (nationality != null) {
+			request.put("nationalityType", nationality);
+		}
+		var profile = profiles.save(userId, json.readValue(json.writeValueAsString(request), StudentProfileSaveRequest.class));
+		String bodyQuote = "대한민국 국적의대학 재학생·휴학생·졸업예정자 및 졸업생 (전공 무관)";
+		String attachmentQuote = "대한민국 국적의 대학 재학생·휴학생·졸업예정자 및 졸업생(전공 무관)";
+		long matching = addTextNotice("notice-30", "department", bodyQuote, "지원 자격: " + bodyQuote + ".");
+		String bodyCondition = addCondition(matching, 1, "enrollmentStatus", "TEXT", null, bodyQuote, true);
+		String attachmentCondition = addCondition(matching, 1, "enrollmentStatus", "TEXT", null, attachmentQuote, true);
+		jdbc.update("update scholarship_conditions set source_document_id = ? where condition_id = ?",
+				addDocument(matching, 1, "선발 안내.pdf", OriginalFileType.PDF, "a"), attachmentCondition);
+
+		long attachmentOnly = addTextNotice("notice-30-attachment-only", "department", bodyQuote, "별도 안내");
+		String unverified = addCondition(attachmentOnly, 1, "enrollmentStatus", "TEXT", null, attachmentQuote, true);
+		jdbc.update("update scholarship_conditions set source_document_id = ? where condition_id = ?",
+				addDocument(attachmentOnly, 1, "첨부만 있는 안내.pdf", OriginalFileType.PDF, "b"), unverified);
+
+		long id = Long.parseLong(analyses.create(userId, profile.profile().version()).analysisId());
+		assertThat(worker.runNext()).isTrue();
+
+		assertThat(queryResult(id, matching, "eligibility_status")).isEqualTo(expectedStatus);
+		assertThat(queryResult(id, attachmentOnly, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(id, attachmentOnly, "unresolved_conditions")).contains(unverified, "UNSUPPORTED_RULE");
+		assertThat(queryResult(id, matching, "unresolved_conditions")).doesNotContain("department", "UNSUPPORTED_RULE");
+		if (!"ELIGIBLE".equals(expectedStatus)) {
+			var column = "INELIGIBLE".equals(expectedStatus) ? "unmet_conditions" : "unresolved_conditions";
+			assertThat(queryResult(id, matching, column)).contains(bodyCondition, attachmentCondition, expectedReason);
+		}
+	}
+
 	@Test
 	void treatsVerifiedUnrestrictedMajorAsSatisfiedWithoutCompletingAnOtherwiseEmptyNotice() {
 		String quote = "전공은 무관하다";
