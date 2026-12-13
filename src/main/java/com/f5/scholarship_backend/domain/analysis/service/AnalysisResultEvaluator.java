@@ -46,6 +46,9 @@ class AnalysisResultEvaluator {
 			"(?<korean>대한민국\\s*국적(?:의)?\\s+)?대학\\s*재학생\\s*[,，·ㆍ]\\s*휴학생"
 			+ "\\s*[,，·ㆍ]\\s*졸업\\s*예정자\\s*(?:또는|및|[,，·ㆍ])\\s*졸업생"
 			+ "(?:\\s*이어야\\s*한다)?(?:\\s*\\(\\s*전공\\s*무관\\s*\\))?");
+	private static final Pattern ENROLLMENT_EXCLUSION = Pattern.compile(
+			"(?U)[.。]\\s+[※*•\\-\\s]*(?:대학\\s*)?(?:재학생|휴학생|졸업\\s*예정자|졸업생)"
+			+ "\\s*(?:은|는|을|를)?\\s*(?:(?:지원|신청|선발)\\s*대상(?:에서)?\\s*)?제외");
 	private static final String CAMPUS = "campus";
 	private static final Pattern CAMPUS_TITLE_TAG = Pattern.compile("\\[(글로벌|메디컬|공통)\\]");
 	private static final String INCOME_BRACKET = "incomeBracket";
@@ -356,7 +359,8 @@ class AnalysisResultEvaluator {
 		}
 		String statement = NOTICE_WHITESPACE.matcher(condition.getSourceQuote()).replaceAll(" ").strip()
 				.replaceFirst("[.。]$", "").stripTrailing();
-		return noticeSource.containsStandaloneEligibilityStatement(statement) ? statement : "";
+		return noticeSource.containsStandaloneEligibilityStatement(statement, ENROLLMENT.equals(condition.getFieldName()))
+				? statement : "";
 	}
 
 	private EvaluatedValue evaluateEnrollment(ScholarshipCondition condition, JsonNode actual, JsonNode nationality,
@@ -367,10 +371,10 @@ class AnalysisResultEvaluator {
 		}
 		if (openEnrollment.group("korean") != null) {
 			if (NationalityType.FOREIGNER.name().equals(nationality.asString())) {
-				return new EvaluatedValue(nationality, exactMatch(condition, false), "대한민국 국적자만 지원할 수 있습니다.");
+				return new EvaluatedValue(actual, exactMatch(condition, false), "대한민국 국적자만 지원할 수 있습니다.");
 			}
 			if (!NationalityType.KOREAN.name().equals(nationality.asString())) {
-				return new EvaluatedValue(nationality, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+				return new EvaluatedValue(actual, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
 						"대한민국 국적 요건을 비교하려면 학생의 국적 정보가 필요합니다.");
 			}
 		}
@@ -811,11 +815,16 @@ class AnalysisResultEvaluator {
 	}
 
 	record NoticeSource(boolean gachonIssuer, boolean gachonBoard, boolean conflictingBasis, String body) {
-		boolean containsStandaloneEligibilityStatement(String statement) {
+		boolean containsStandaloneEligibilityStatement(String statement, boolean enrollment) {
 			var clause = Pattern.compile("(?U)(?:\\A|[.。]\\s+)"
 					+ "(?:(?:지원\\s*)?(?:자격|대상|조건)\\s*[:：]\\s*)?"
 					+ Pattern.quote(statement) + "(?=\\z|[.。](?=\\s|\\z))").matcher(body);
-			return clause.find() && !DEPARTMENT_EXCEPTION_NOTICE.matcher(body.substring(clause.end())).find();
+			if (!clause.find()) {
+				return false;
+			}
+			String followingText = body.substring(clause.end());
+			return !DEPARTMENT_EXCEPTION_NOTICE.matcher(followingText).find()
+					&& (!enrollment || !ENROLLMENT_EXCLUSION.matcher(followingText).find());
 		}
 
 		boolean containsCompleteDepartmentRestriction(String quote) {

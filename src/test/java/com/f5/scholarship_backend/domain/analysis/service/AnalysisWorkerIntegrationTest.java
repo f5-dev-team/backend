@@ -166,6 +166,8 @@ class AnalysisWorkerIntegrationTest {
 		long combined = addTextNotice("nationality-and-enrollment", "enrollmentStatus", combinedText, combinedText);
 		long exception = addTextNotice("enrollment-with-exception", "enrollmentStatus", enrollmentText,
 				enrollmentText + ". 다만 휴학생은 제외한다.");
+		long explicitExclusion = addTextNotice("explicit-enrollment-exclusion", "enrollmentStatus", enrollmentText,
+				enrollmentText + ". 휴학생은 지원 대상에서 제외한다.");
 		long unverified = addTextNotice("unverified-enrollment", "enrollmentStatus", combinedText, "지원 안내");
 
 		long id = Long.parseLong(analyses.create(userId, profile.profile().version()).analysisId());
@@ -174,7 +176,18 @@ class AnalysisWorkerIntegrationTest {
 		assertThat(queryResult(id, enrollmentOnly, "eligibility_status")).isEqualTo(enrollmentResult);
 		assertThat(queryResult(id, combined, "eligibility_status")).isEqualTo(combinedResult);
 		assertThat(queryResult(id, exception, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(id, explicitExclusion, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
 		assertThat(queryResult(id, unverified, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+
+		if ("FOREIGNER".equals(nationality)) {
+			var finding = json.readTree(queryResult(id, combined, "unmet_conditions")).get(0);
+			assertThat(finding.path("actualValue").asString()).isEqualTo(enrollment);
+			assertThat(finding.path("message").asString()).contains("대한민국 국적자만");
+		} else if (nationality == null) {
+			var finding = json.readTree(queryResult(id, combined, "unresolved_conditions")).get(0);
+			assertThat(finding.path("actualValue").asString()).isEqualTo(enrollment);
+			assertThat(finding.path("message").asString()).contains("학생의 국적 정보가 필요합니다");
+		}
 	}
 
 	@Test
