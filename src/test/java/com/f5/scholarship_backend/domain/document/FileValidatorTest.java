@@ -12,6 +12,7 @@ import com.f5.scholarship_backend.domain.document.client.DocumentException;
 import com.f5.scholarship_backend.domain.document.enums.OriginalFileType;
 import com.f5.scholarship_backend.domain.document.service.FileValidator;
 import org.apache.poi.poifs.filesystem.POIFSFileSystem;
+import org.apache.poi.util.LittleEndian;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.*;
 
@@ -52,14 +53,42 @@ class FileValidatorTest {
         assertThat(validator.validateAndHash(zip("readme.txt"), OriginalFileType.ZIP)).hasSize(64);
         assertThatThrownBy(() -> validator.validateAndHash(zip("[Content_Types].xml", "xl/workbook.xml"), OriginalFileType.DOCX))
                 .isInstanceOf(DocumentException.class);
-        try (var fs = new POIFSFileSystem(); var out = new ByteArrayOutputStream()) {
-            fs.createDocument(new ByteArrayInputStream(new byte[32]), "WordDocument");
-            fs.createDocument(new ByteArrayInputStream(new byte[32]), "1Table");
-            fs.writeFilesystem(out);
-            assertThat(validator.validateAndHash(out.toByteArray(), OriginalFileType.DOC)).hasSize(64);
-        }
+        assertThat(validator.validateAndHash(doc(0xA5EC, 0x00C1, true, "1Table"), OriginalFileType.DOC)).hasSize(64);
         assertThatThrownBy(() -> validator.validateAndHash(ole(true), OriginalFileType.DOC))
                 .isInstanceOf(DocumentException.class);
+    }
+
+    @Test void acceptsWord6And95WithoutSeparateTableStreams() throws IOException {
+        var validator = new FileValidator(properties());
+        assertThat(validator.validateAndHash(doc(0xA5DC, 0x0065, false, null), OriginalFileType.DOC)).hasSize(64);
+        assertThat(validator.validateAndHash(doc(0xA5DC, 0x0069, false, null), OriginalFileType.DOC)).hasSize(64);
+        assertThat(validator.validateAndHash(doc(0xA697, 0x0068, false, null), OriginalFileType.DOC)).hasSize(64);
+    }
+
+    @Test void modernDocNeedsTheTableStreamSelectedInItsHeader() throws IOException {
+        var validator = new FileValidator(properties());
+        assertThat(validator.validateAndHash(doc(0xA5EC, 0x00C1, false, "0Table"), OriginalFileType.DOC)).hasSize(64);
+        assertThatThrownBy(() -> validator.validateAndHash(doc(0xA5EC, 0x00C1, true, null), OriginalFileType.DOC))
+                .isInstanceOf(DocumentException.class);
+        assertThatThrownBy(() -> validator.validateAndHash(doc(0xA5EC, 0x00C1, true, "0Table"), OriginalFileType.DOC))
+                .isInstanceOf(DocumentException.class);
+        assertThatThrownBy(() -> validator.validateAndHash(doc(0, 0x0065, false, "0Table"), OriginalFileType.DOC))
+                .isInstanceOf(DocumentException.class);
+    }
+
+    private static byte[] doc(int identifier, int version, boolean selectsTable1, String table) throws IOException {
+        byte[] fib = new byte[32];
+        LittleEndian.putUShort(fib, 0, identifier);
+        LittleEndian.putUShort(fib, 2, version);
+        LittleEndian.putUShort(fib, 10, selectsTable1 ? 0x0200 : 0);
+        try (var fs = new POIFSFileSystem(); var out = new ByteArrayOutputStream()) {
+            fs.createDocument(new ByteArrayInputStream(fib), "WordDocument");
+            if (table != null) {
+                fs.createDocument(new ByteArrayInputStream(new byte[32]), table);
+            }
+            fs.writeFilesystem(out);
+            return out.toByteArray();
+        }
     }
 
     private static byte[] zip(String... names) throws IOException {

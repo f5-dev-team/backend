@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.zip.ZipFile;
 import org.apache.poi.poifs.filesystem.POIFSFileSystem;
+import org.apache.poi.util.LittleEndian;
 import org.springframework.stereotype.Component;
 import com.f5.scholarship_backend.domain.document.client.DocumentException;
 import com.f5.scholarship_backend.domain.document.config.FileProperties;
@@ -48,13 +49,34 @@ public class FileValidator {
     private static boolean validOle(byte[] bytes, OriginalFileType type) throws IOException {
         try (var filesystem = new POIFSFileSystem(new ByteArrayInputStream(bytes))) {
             if (type == OriginalFileType.DOC) {
-                return filesystem.getRoot().hasEntry("WordDocument")
-                        && (filesystem.getRoot().hasEntry("0Table") || filesystem.getRoot().hasEntry("1Table"));
+                return validDoc(filesystem);
             }
             try (var header = filesystem.createDocumentInputStream("FileHeader")) {
                 byte[] signature = "HWP Document File".getBytes(StandardCharsets.US_ASCII);
                 return Arrays.equals(header.readNBytes(32), Arrays.copyOf(signature, 32));
             }
+        }
+    }
+
+    private static boolean validDoc(POIFSFileSystem filesystem) throws IOException {
+        try (var document = filesystem.createDocumentInputStream("WordDocument")) {
+            byte[] fib = document.readNBytes(32);
+            if (fib.length < 32) {
+                return false;
+            }
+            int identifier = LittleEndian.getUShort(fib, 0);
+            int version = LittleEndian.getUShort(fib, 2);
+            // Word 6/95 keeps its tables inside WordDocument, including the Far East variant.
+            if ((identifier == 0xA5DC || identifier == 0xA697) && version >= 0x0065 && version <= 0x0069) {
+                return true;
+            }
+            if (identifier != 0xA5EC || version < 0x006A) {
+                return false;
+            }
+            int flags = LittleEndian.getUShort(fib, 10);
+            String table = (flags & 0x0200) != 0 ? "1Table" : "0Table";
+            var root = filesystem.getRoot();
+            return root.hasEntry(table) && root.getEntry(table).isDocumentEntry();
         }
     }
 
