@@ -145,6 +145,81 @@ class AnalysisWorkerIntegrationTest {
 
 	@ParameterizedTest
 	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
+			ENROLLED, KOREAN, ELIGIBLE, ELIGIBLE
+			ON_LEAVE, KOREAN, ELIGIBLE, ELIGIBLE
+			GRADUATED, KOREAN, ELIGIBLE, ELIGIBLE
+			OTHER, KOREAN, NEEDS_REVIEW, NEEDS_REVIEW
+			ENROLLED, FOREIGNER, ELIGIBLE, INELIGIBLE
+			ENROLLED, , ELIGIBLE, NEEDS_REVIEW
+			""")
+	void evaluatesVerifiedEnrollmentAndNationalityStatements(String enrollment, String nationality,
+			String enrollmentResult, String combinedResult) {
+		var request = (tools.jackson.databind.node.ObjectNode) json.readTree(PROFILE);
+		request.put("enrollmentStatus", enrollment);
+		if (nationality != null) {
+			request.put("nationalityType", nationality);
+		}
+		var profile = profiles.save(userId, json.readValue(json.writeValueAsString(request), StudentProfileSaveRequest.class));
+		String enrollmentText = "대학 재학생, 휴학생, 졸업예정자 또는 졸업생이어야 한다";
+		String combinedText = "대한민국 국적의 대학 재학생·휴학생·졸업예정자 및 졸업생(전공 무관)";
+		long enrollmentOnly = addTextNotice("enrollment-only", "enrollmentStatus", enrollmentText, enrollmentText);
+		long combined = addTextNotice("nationality-and-enrollment", "enrollmentStatus", combinedText, combinedText);
+		long exception = addTextNotice("enrollment-with-exception", "enrollmentStatus", enrollmentText,
+				enrollmentText + ". 다만 휴학생은 제외한다.");
+		long explicitExclusion = addTextNotice("explicit-enrollment-exclusion", "enrollmentStatus", enrollmentText,
+				enrollmentText + ". 휴학생은 지원 대상에서 제외한다.");
+		long unverified = addTextNotice("unverified-enrollment", "enrollmentStatus", combinedText, "지원 안내");
+
+		long id = Long.parseLong(analyses.create(userId, profile.profile().version()).analysisId());
+		assertThat(worker.runNext()).isTrue();
+
+		assertThat(queryResult(id, enrollmentOnly, "eligibility_status")).isEqualTo(enrollmentResult);
+		assertThat(queryResult(id, combined, "eligibility_status")).isEqualTo(combinedResult);
+		assertThat(queryResult(id, exception, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(id, explicitExclusion, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+		assertThat(queryResult(id, unverified, "eligibility_status")).isEqualTo("NEEDS_REVIEW");
+
+		if ("FOREIGNER".equals(nationality)) {
+			var finding = json.readTree(queryResult(id, combined, "unmet_conditions")).get(0);
+			assertThat(finding.path("actualValue").asString()).isEqualTo(enrollment);
+			assertThat(finding.path("message").asString()).contains("대한민국 국적자만");
+		} else if (nationality == null) {
+			var finding = json.readTree(queryResult(id, combined, "unresolved_conditions")).get(0);
+			assertThat(finding.path("actualValue").asString()).isEqualTo(enrollment);
+			assertThat(finding.path("message").asString()).contains("학생의 국적 정보가 필요합니다");
+		}
+	}
+
+	@Test
+	void treatsVerifiedUnrestrictedMajorAsSatisfiedWithoutCompletingAnOtherwiseEmptyNotice() {
+		String quote = "전공은 무관하다";
+		long unrestricted = addTextNotice("unrestricted-major", "department", quote, "지원 자격: " + quote + ".");
+		addCondition(unrestricted, 1, "grade", "GTE", "2", "", true);
+		long noOtherCriteria = addTextNotice("only-unrestricted-major", "department", quote, quote);
+		long clipped = addTextNotice("clipped-major", "department", quote, "추천자는 " + quote + ".");
+		addCondition(clipped, 1, "grade", "GTE", "2", "", true);
+
+		long id = startAnalysis();
+		assertThat(worker.runNext()).isTrue();
+
+		assertThat(queryResult(id, unrestricted, "eligibility_status")).isEqualTo("ELIGIBLE");
+		assertThat(queryResult(id, noOtherCriteria, "unresolved_conditions")).contains("REQUIREMENTS_INCOMPLETE");
+		assertThat(queryResult(id, clipped, "unresolved_conditions")).contains("UNSUPPORTED_RULE");
+		assertThat(jdbc.queryForObject(
+				"select explanation from analysis_evidence where analysis_id = ? and scholarship_id = ?", String.class,
+				id, unrestricted)).isEqualTo("공고에 전공 제한이 없습니다.");
+	}
+
+	private long addTextNotice(String key, String field, String quote, String body) {
+		long scholarship = addScholarship(key, "READY");
+		jdbc.update("update scholarship_versions set source_text = ? where scholarship_id = ? and version = 1",
+				body, scholarship);
+		addCondition(scholarship, 1, field, "TEXT", null, quote, true);
+		return scholarship;
+	}
+
+	@ParameterizedTest
+	@org.junit.jupiter.params.provider.CsvSource(textBlock = """
 			[글로벌] [글로벌] 합성 공고, CS, true, ELIGIBLE, ,
 			[메디컬] 합성 공고, CS, true, INELIGIBLE, CONDITION_NOT_MET,
 			[글로벌] 합성 공고, NURSING, true, INELIGIBLE, CONDITION_NOT_MET,
