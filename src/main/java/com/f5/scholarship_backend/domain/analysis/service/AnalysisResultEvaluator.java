@@ -4,9 +4,11 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -43,9 +45,9 @@ class AnalysisResultEvaluator {
 	private static final String NATIONALITY = "nationalityType";
 	private static final Pattern UNRESTRICTED_MAJOR = Pattern.compile("(?:전공|학과)\\s*(?:은|는)?\\s*무관(?:하다|합니다)?");
 	private static final Pattern OPEN_ENROLLMENT = Pattern.compile(
-			"(?<korean>대한민국\\s*국적(?:의)?\\s+)?대학\\s*재학생\\s*[,，·ㆍ]\\s*휴학생"
+			"(?<korean>대한민국\\s*국적(?:의)?\\s*)?대학\\s*재학생\\s*[,，·ㆍ]\\s*휴학생"
 			+ "\\s*[,，·ㆍ]\\s*졸업\\s*예정자\\s*(?:또는|및|[,，·ㆍ])\\s*졸업생"
-			+ "(?:\\s*이어야\\s*한다)?(?:\\s*\\(\\s*전공\\s*무관\\s*\\))?");
+			+ "(?:\\s*이어야\\s*한다)?(?:\\s*(?<unrestrictedMajor>\\(\\s*전공\\s*무관\\s*\\)))?");
 	private static final Pattern ENROLLMENT_EXCLUSION = Pattern.compile(
 			"(?U)[.。]\\s+[※*•\\-\\s]*(?:대학\\s*)?(?:재학생|휴학생|졸업\\s*예정자|졸업생)"
 			+ "\\s*(?:은|는|을|를)?\\s*(?:(?:지원|신청|선발)\\s*대상(?:에서)?\\s*)?제외");
@@ -153,6 +155,7 @@ class AnalysisResultEvaluator {
 		var evidence = new ArrayList<EvaluatedCondition>();
 		var unmet = new ArrayList<ConditionResult>();
 		var unresolved = new ArrayList<ConditionResult>();
+		var enrollmentDecisions = verifiedEnrollmentDecisions(profile, conditions, noticeSource, verifiedBodyQuote);
 		boolean hasEligibilityCondition = false;
 		for (var condition : conditions) {
 			JsonNode actual = profile.path(switch (condition.getFieldName()) {
@@ -160,9 +163,8 @@ class AnalysisResultEvaluator {
 				case DEPARTMENT -> "departmentCode";
 				default -> condition.getFieldName();
 			});
-			String statement = verifiedTextStatement(condition, noticeSource, verifiedBodyQuote);
 			boolean unrestrictedMajor = DEPARTMENT.equals(condition.getFieldName())
-					&& UNRESTRICTED_MAJOR.matcher(statement).matches();
+					&& hasUnrestrictedMajor(verifiedTextStatement(condition, noticeSource, verifiedBodyQuote));
 			hasEligibilityCondition |= !unrestrictedMajor;
 			var evaluation = switch (condition.getFieldName()) {
 				case AGE -> evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote);
@@ -173,7 +175,7 @@ class AnalysisResultEvaluator {
 				case DEPARTMENT -> unrestrictedMajor
 						? new EvaluatedValue(actual, exactMatch(condition, true), "공고에 전공 제한이 없습니다.")
 						: new EvaluatedValue(actual, evaluateDepartment(condition, actual, noticeSource, verifiedBodyQuote));
-				case ENROLLMENT -> evaluateEnrollment(condition, actual, profile.path(NATIONALITY), statement);
+				case ENROLLMENT -> evaluateEnrollment(condition, actual, enrollmentDecisions);
 				case "other" -> evaluateSpecialEligibility(condition, profile.path("specialEligibility"));
 				case "cumulativeGpa", "previousSemesterGpa" ->
 						new EvaluatedValue(actual, compareGpa(condition, actual, noticeSource, verifiedBodyQuote));
@@ -363,27 +365,65 @@ class AnalysisResultEvaluator {
 				? statement : "";
 	}
 
-	private EvaluatedValue evaluateEnrollment(ScholarshipCondition condition, JsonNode actual, JsonNode nationality,
-			String statement) {
-		var openEnrollment = OPEN_ENROLLMENT.matcher(statement);
-		if (!openEnrollment.matches()) {
-			return new EvaluatedValue(actual, evaluateCondition(condition, actual));
+	private static boolean hasUnrestrictedMajor(String statement) {
+		var enrollment = OPEN_ENROLLMENT.matcher(statement);
+		return UNRESTRICTED_MAJOR.matcher(statement).matches()
+				|| (enrollment.matches() && enrollment.group("unrestrictedMajor") != null);
+	}
+
+	private static Map<String, EnrollmentDecision> verifiedEnrollmentDecisions(JsonNode profile,
+			List<ScholarshipCondition> conditions, NoticeSource noticeSource, Predicate<ScholarshipCondition> verifiedBodyQuote) {
+		var decisions = new HashMap<String, EnrollmentDecision>();
+		for (var condition : conditions) {
+			if (!ENROLLMENT.equals(condition.getFieldName()) || condition.getSourceDocumentId() != null) {
+				continue;
+			}
+			String statement = verifiedTextStatement(condition, noticeSource, verifiedBodyQuote);
+			var enrollment = OPEN_ENROLLMENT.matcher(statement);
+			if (enrollment.matches()) {
+				decisions.computeIfAbsent(enrollmentQuoteKey(statement), key ->
+						decideEnrollment(profile.path(ENROLLMENT), profile.path(NATIONALITY), enrollment.group("korean") != null));
+			}
 		}
-		if (openEnrollment.group("korean") != null) {
+		return decisions;
+	}
+
+	private static String enrollmentQuoteKey(String quote) {
+		return NOTICE_WHITESPACE.matcher(quote).replaceAll("").replaceFirst("[.。]$", "");
+	}
+
+	private EvaluatedValue evaluateEnrollment(ScholarshipCondition condition, JsonNode actual,
+			Map<String, EnrollmentDecision> decisions) {
+		if ("TEXT".equals(condition.getOperator()) && condition.getSourceQuote() != null) {
+			// Equivalent attachment quotes can reuse a body decision while keeping their own IDs and evidence.
+			var decision = decisions.get(enrollmentQuoteKey(condition.getSourceQuote()));
+			if (decision != null) {
+				return new EvaluatedValue(actual, new ConditionEvaluation(condition.getConditionId(),
+						condition.isRequired(), decision.status(), null, decision.reason()), decision.message());
+			}
+		}
+		return new EvaluatedValue(actual, evaluateCondition(condition, actual));
+	}
+
+	private static EnrollmentDecision decideEnrollment(JsonNode actual, JsonNode nationality, boolean koreanRequired) {
+		if (koreanRequired) {
 			if (NationalityType.FOREIGNER.name().equals(nationality.asString())) {
-				return new EvaluatedValue(actual, exactMatch(condition, false), "대한민국 국적자만 지원할 수 있습니다.");
+				return new EnrollmentDecision(ConditionStatus.NOT_MET, ConditionReason.CONDITION_NOT_MET,
+						"대한민국 국적자만 지원할 수 있습니다.");
 			}
 			if (!NationalityType.KOREAN.name().equals(nationality.asString())) {
-				return new EvaluatedValue(actual, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+				return new EnrollmentDecision(ConditionStatus.NEEDS_REVIEW, ConditionReason.PROFILE_VALUE_MISSING,
 						"대한민국 국적 요건을 비교하려면 학생의 국적 정보가 필요합니다.");
 			}
 		}
 		boolean allowed = EnrollmentStatus.ENROLLED.name().equals(actual.asString())
 				|| EnrollmentStatus.ON_LEAVE.name().equals(actual.asString())
 				|| EnrollmentStatus.GRADUATED.name().equals(actual.asString());
-		return new EvaluatedValue(actual, allowed ? exactMatch(condition, true)
-				: review(condition, ConditionReason.PROFILE_VALUE_MISSING));
+		return allowed ? new EnrollmentDecision(ConditionStatus.MET, null, null)
+				: new EnrollmentDecision(ConditionStatus.NEEDS_REVIEW, ConditionReason.PROFILE_VALUE_MISSING, null);
 	}
+
+	private record EnrollmentDecision(ConditionStatus status, ConditionReason reason, String message) { }
 
 	private ConditionEvaluation evaluateCondition(ScholarshipCondition condition, JsonNode actual) {
 		if ("TEXT".equals(condition.getOperator()) || condition.getExpectedValue() == null) {
