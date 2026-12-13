@@ -39,6 +39,16 @@ class AnalysisResultEvaluator {
 	private static final String DECIMAL = "[0-9]+(?:\\.[0-9]+)?";
 	private static final String AGE = "age";
 	private static final String DEPARTMENT = "department";
+	private static final String ENROLLMENT = "enrollmentStatus";
+	private static final String NATIONALITY = "nationalityType";
+	private static final Pattern UNRESTRICTED_MAJOR = Pattern.compile("(?:전공|학과)\\s*(?:은|는)?\\s*무관(?:하다|합니다)?");
+	private static final Pattern OPEN_ENROLLMENT = Pattern.compile(
+			"(?<korean>대한민국\\s*국적(?:의)?\\s+)?대학\\s*재학생\\s*[,，·ㆍ]\\s*휴학생"
+			+ "\\s*[,，·ㆍ]\\s*졸업\\s*예정자\\s*(?:또는|및|[,，·ㆍ])\\s*졸업생"
+			+ "(?:\\s*이어야\\s*한다)?(?:\\s*\\(\\s*전공\\s*무관\\s*\\))?");
+	private static final Pattern ENROLLMENT_EXCLUSION = Pattern.compile(
+			"(?U)[.。]\\s+[※*•\\-\\s]*(?:대학\\s*)?(?:재학생|휴학생|졸업\\s*예정자|졸업생)"
+			+ "\\s*(?:은|는|을|를)?\\s*(?:(?:지원|신청|선발)\\s*대상(?:에서)?\\s*)?제외");
 	private static final String CAMPUS = "campus";
 	private static final Pattern CAMPUS_TITLE_TAG = Pattern.compile("\\[(글로벌|메디컬|공통)\\]");
 	private static final String INCOME_BRACKET = "incomeBracket";
@@ -143,19 +153,27 @@ class AnalysisResultEvaluator {
 		var evidence = new ArrayList<EvaluatedCondition>();
 		var unmet = new ArrayList<ConditionResult>();
 		var unresolved = new ArrayList<ConditionResult>();
+		boolean hasEligibilityCondition = false;
 		for (var condition : conditions) {
 			JsonNode actual = profile.path(switch (condition.getFieldName()) {
 				case VOLUNTEER_HOURS -> "volunteerMinutes";
 				case DEPARTMENT -> "departmentCode";
 				default -> condition.getFieldName();
 			});
+			String statement = verifiedTextStatement(condition, noticeSource, verifiedBodyQuote);
+			boolean unrestrictedMajor = DEPARTMENT.equals(condition.getFieldName())
+					&& UNRESTRICTED_MAJOR.matcher(statement).matches();
+			hasEligibilityCondition |= !unrestrictedMajor;
 			var evaluation = switch (condition.getFieldName()) {
 				case AGE -> evaluateAge(condition, profile.path("birthDate"), verifiedBodyQuote);
 				case INCOME_BRACKET -> "TEXT".equals(condition.getOperator())
 						? evaluateSpecialEligibility(condition, profile.path("specialEligibility"))
 						: evaluateIncome(condition, profile.path("incomeAssessment"));
 				case RESIDENCE -> evaluateResidence(condition, profile.path("residence"));
-				case DEPARTMENT -> new EvaluatedValue(actual, evaluateDepartment(condition, actual, noticeSource, verifiedBodyQuote));
+				case DEPARTMENT -> unrestrictedMajor
+						? new EvaluatedValue(actual, exactMatch(condition, true), "공고에 전공 제한이 없습니다.")
+						: new EvaluatedValue(actual, evaluateDepartment(condition, actual, noticeSource, verifiedBodyQuote));
+				case ENROLLMENT -> evaluateEnrollment(condition, actual, profile.path(NATIONALITY), statement);
 				case "other" -> evaluateSpecialEligibility(condition, profile.path("specialEligibility"));
 				case "cumulativeGpa", "previousSemesterGpa" ->
 						new EvaluatedValue(actual, compareGpa(condition, actual, noticeSource, verifiedBodyQuote));
@@ -165,7 +183,8 @@ class AnalysisResultEvaluator {
 			var detail = evaluation.result().status() == ConditionStatus.MET ? null
 					: conditionResult(condition, evaluation);
 			if (condition.getSourceQuote() != null && !condition.getSourceQuote().isBlank()) {
-				String explanation = detail == null ? "저장된 학생 정보가 공고의 조건을 충족합니다." : detail.message();
+				String explanation = detail != null ? detail.message()
+						: evaluation.message() != null ? evaluation.message() : "저장된 학생 정보가 공고의 조건을 충족합니다.";
 				evidence.add(new EvaluatedCondition(condition, explanation));
 			}
 			switch (evaluation.result().status()) {
@@ -186,7 +205,7 @@ class AnalysisResultEvaluator {
 		}
 
 		// A passing title tag cannot substitute for missing document conditions.
-		var finalResult = evaluator.evaluate(evaluations, requirementsComplete && !conditions.isEmpty());
+		var finalResult = evaluator.evaluate(evaluations, requirementsComplete && hasEligibilityCondition);
 		for (ConditionReason reason : finalResult.reviewReasons()) {
 			unresolved.add(new ConditionResult(null, "other", true, null, "공고 자격조건 확인",
 					null, null, reason, "저장된 자격조건을 확인할 수 없습니다."));
@@ -331,6 +350,41 @@ class AnalysisResultEvaluator {
 		return new EvaluatedValue(special, exactMatch(condition, expected.orElseThrow().name().equals(special.asString())));
 	}
 
+	private static String verifiedTextStatement(ScholarshipCondition condition, NoticeSource noticeSource,
+			Predicate<ScholarshipCondition> verifiedBodyQuote) {
+		if (!"TEXT".equals(condition.getOperator())
+				|| (!DEPARTMENT.equals(condition.getFieldName()) && !ENROLLMENT.equals(condition.getFieldName()))
+				|| noticeSource == null || !verifiedBodyQuote.test(condition)) {
+			return "";
+		}
+		String statement = NOTICE_WHITESPACE.matcher(condition.getSourceQuote()).replaceAll(" ").strip()
+				.replaceFirst("[.。]$", "").stripTrailing();
+		return noticeSource.containsStandaloneEligibilityStatement(statement, ENROLLMENT.equals(condition.getFieldName()))
+				? statement : "";
+	}
+
+	private EvaluatedValue evaluateEnrollment(ScholarshipCondition condition, JsonNode actual, JsonNode nationality,
+			String statement) {
+		var openEnrollment = OPEN_ENROLLMENT.matcher(statement);
+		if (!openEnrollment.matches()) {
+			return new EvaluatedValue(actual, evaluateCondition(condition, actual));
+		}
+		if (openEnrollment.group("korean") != null) {
+			if (NationalityType.FOREIGNER.name().equals(nationality.asString())) {
+				return new EvaluatedValue(actual, exactMatch(condition, false), "대한민국 국적자만 지원할 수 있습니다.");
+			}
+			if (!NationalityType.KOREAN.name().equals(nationality.asString())) {
+				return new EvaluatedValue(actual, review(condition, ConditionReason.PROFILE_VALUE_MISSING),
+						"대한민국 국적 요건을 비교하려면 학생의 국적 정보가 필요합니다.");
+			}
+		}
+		boolean allowed = EnrollmentStatus.ENROLLED.name().equals(actual.asString())
+				|| EnrollmentStatus.ON_LEAVE.name().equals(actual.asString())
+				|| EnrollmentStatus.GRADUATED.name().equals(actual.asString());
+		return new EvaluatedValue(actual, allowed ? exactMatch(condition, true)
+				: review(condition, ConditionReason.PROFILE_VALUE_MISSING));
+	}
+
 	private ConditionEvaluation evaluateCondition(ScholarshipCondition condition, JsonNode actual) {
 		if ("TEXT".equals(condition.getOperator()) || condition.getExpectedValue() == null) {
 			return review(condition, ConditionReason.UNSUPPORTED_RULE);
@@ -340,10 +394,10 @@ class AnalysisResultEvaluator {
 
 			case "grade" -> compareNumber(condition, actual, expected, AnalysisResultEvaluator::isGrade);
 			case VOLUNTEER_HOURS -> compareVolunteerMinimum(condition, actual, expected);
-			case "enrollmentStatus" -> compareExact(condition, actual, expected,
+			case ENROLLMENT -> compareExact(condition, actual, expected,
 					value -> isEnumName(value, EnrollmentStatus.values()));
 			case "gender" -> compareExact(condition, actual, expected, value -> isEnumName(value, Gender.values()));
-			case "nationalityType" -> "EQ".equals(condition.getOperator())
+			case NATIONALITY -> "EQ".equals(condition.getOperator())
 					? compareExact(condition, actual, expected, value -> isEnumName(value, NationalityType.values()))
 					: review(condition, ConditionReason.UNSUPPORTED_RULE);
 			default -> review(condition, ConditionReason.UNSUPPORTED_RULE);
@@ -761,6 +815,18 @@ class AnalysisResultEvaluator {
 	}
 
 	record NoticeSource(boolean gachonIssuer, boolean gachonBoard, boolean conflictingBasis, String body) {
+		boolean containsStandaloneEligibilityStatement(String statement, boolean enrollment) {
+			var clause = Pattern.compile("(?U)(?:\\A|[.。]\\s+)"
+					+ "(?:(?:지원\\s*)?(?:자격|대상|조건)\\s*[:：]\\s*)?"
+					+ Pattern.quote(statement) + "(?=\\z|[.。](?=\\s|\\z))").matcher(body);
+			if (!clause.find()) {
+				return false;
+			}
+			String followingText = body.substring(clause.end());
+			return !DEPARTMENT_EXCEPTION_NOTICE.matcher(followingText).find()
+					&& (!enrollment || !ENROLLMENT_EXCLUSION.matcher(followingText).find());
+		}
+
 		boolean containsCompleteDepartmentRestriction(String quote) {
 			String statement = NOTICE_WHITESPACE.matcher(quote).replaceAll(" ").strip().replaceFirst("[.。]$", "");
 			var restriction = Pattern.compile("(?U)(?:\\A|[.。]\\s+)" + NOTICE_HEADING + Pattern.quote(statement.stripTrailing())
