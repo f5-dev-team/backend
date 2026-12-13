@@ -37,6 +37,6 @@ public enum OriginalFileType {
     }
 
     public boolean supportsDocumentAnalysis() {
-        return this == PDF || this == HWP;
+        return this == PDF || this == HWP || this == HWPX;
     }
 }

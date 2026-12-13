@@ -248,9 +248,13 @@ class DocumentAnalysisState {
 		var name = attachment.path("name");
 		var url = attachment.path("url");
 		var documentId = attachment.get("documentId");
-		return (documentId == null || documentId.isNull()) && name.isString() && !name.asString().isBlank()
-				&& url.isString() && !url.asString().isBlank()
-				&& !OriginalFileType.fromName(name.asString()).map(OriginalFileType::supportsDocumentAnalysis).orElse(false);
+		if ((documentId != null && !documentId.isNull()) || !name.isString() || name.asString().isBlank()
+				|| !url.isString() || url.asString().isBlank()) {
+			return false;
+		}
+		var type = OriginalFileType.fromName(name.asString()).orElse(null);
+		// Older snapshots can have an unlinked HWPX from before the crawler could store that format.
+		return type != OriginalFileType.PDF && type != OriginalFileType.HWP;
 	}
 
 	private record AnalysisAttachments(List<DocumentAnalysisSource> files, boolean complete) { }
