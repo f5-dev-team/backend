@@ -271,6 +271,73 @@ class DocumentAnalysisIntegrationTest {
 		verifyNoInteractions(client);
 	}
 
+	@ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+	void analyzesReadableSourcesAndMarksSkippedPosterIncomplete(boolean storedPoster) {
+		long scholarship = createScholarship("poster-not-readable", "[]");
+		long pdfId = addDocument(scholarship);
+		Long posterId = null;
+		if (storedPoster) {
+			var file = new StoredAttachment("poster.png", URI.create("https://example.test/poster"),
+					OriginalFileType.PNG, "b".repeat(64), 128, "fixture-bucket", "scholarship-originals/poster.png", null);
+			posterId = documents.save(new ScholarshipDocument(scholarship, file, Instant.now())).getId();
+			documentLinks.save(new VersionDocument(scholarship, 1, posterId));
+		}
+		jdbc.update("update scholarship_versions set source_attachments = ? where scholarship_id = ?", """
+				[{"name":"original.pdf","url":"https://example.test/file","documentId":%d},
+				 {"name":"poster.png","url":"https://example.test/poster","documentId":%s}]
+				""".formatted(pdfId, posterId), scholarship);
+		when(client.submit(any())).thenReturn(new Accepted("doc-501", "QUEUED"));
+		when(client.read("doc-501")).thenReturn(result(scholarship, 1, pdfId));
+
+		worker.runOnce();
+		verify(client).submit(new DocumentAnalysisRequest(Long.toString(scholarship), 1, "공고 본문",
+				List.of(new DocumentAnalysisRequest.Document(Long.toString(pdfId), "scholarship-originals/notice.pdf")),
+				null, "합성 공고"));
+		pollDue(scholarship);
+		worker.runOnce();
+
+		assertThat(status(scholarship)).isEqualTo("READY");
+		assertThat(conditionCount(scholarship)).isEqualTo(1);
+		assertThat(versions.findById(new ScholarshipVersion.Key(scholarship, 1)).orElseThrow()
+				.getRequirementsComplete()).isFalse();
+	}
+
+	@ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+	void sendsLinkedHwpxAndTreatsLegacyUnlinkedHwpxAsIncomplete(boolean stored) {
+		long scholarship = createScholarship("hwpx-analysis", "[]");
+		Long documentId = null;
+		if (stored) {
+			var file = new StoredAttachment("notice.hwpx", URI.create("https://example.test/hwpx"),
+					OriginalFileType.HWPX, "c".repeat(64), 128, "fixture-bucket", "scholarship-originals/notice.hwpx", null);
+			documentId = documents.save(new ScholarshipDocument(scholarship, file, Instant.now())).getId();
+			documentLinks.save(new VersionDocument(scholarship, 1, documentId));
+		}
+		jdbc.update("update scholarship_versions set source_attachments = ? where scholarship_id = ?", """
+				[{"name":"notice.hwpx","url":"https://example.test/hwpx","documentId":%s}]
+				""".formatted(documentId), scholarship);
+		when(client.submit(any())).thenReturn(new Accepted("doc-501", "QUEUED"));
+		var aiResult = stored ? result(scholarship, 1, documentId) : json.readValue("""
+				{"analysisId":"doc-501","scholarshipId":"%d","scholarshipVersion":1,
+				 "processingStatus":"COMPLETED","requirementsComplete":true,"requirements":[]}
+				""".formatted(scholarship), DocumentAnalysisResult.class);
+		when(client.read("doc-501")).thenReturn(aiResult);
+
+		worker.runOnce();
+		var sent = stored ? List.of(new DocumentAnalysisRequest.Document(Long.toString(documentId),
+				"scholarship-originals/notice.hwpx")) : List.<DocumentAnalysisRequest.Document>of();
+		verify(client).submit(new DocumentAnalysisRequest(Long.toString(scholarship), 1, "공고 본문",
+				sent, null, "합성 공고"));
+		pollDue(scholarship);
+		worker.runOnce();
+
+		assertThat(status(scholarship)).isEqualTo("READY");
+		assertThat(conditionCount(scholarship)).isEqualTo(stored ? 1 : 0);
+		assertThat(versions.findById(new ScholarshipVersion.Key(scholarship, 1)).orElseThrow()
+				.getRequirementsComplete()).isEqualTo(stored);
+	}
+
 	@Test
 	void rejectsSourceLocationsOutsideTheVersion() {
 		long scholarship = createScholarship("wrong-location", "[]");
